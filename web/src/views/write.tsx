@@ -45,7 +45,7 @@ function Draft({ v, reviewer, onChange }: { v: Variant; reviewer: string; onChan
   };
   const review = async (status: "approved" | "rejected") => {
     try {
-      await api.post(`/variants/${v.variant_id}/review`, { status, reviewer });
+      await api.post(`/variants/${v.variant_id}/review`, { status });
       toast.success(status === "approved" ? "Draft approved" : "Draft rejected");
       onChange();
     } catch (e) {
@@ -105,10 +105,10 @@ function Draft({ v, reviewer, onChange }: { v: Variant; reviewer: string; onChan
           {when(v.created_at)}
           {v.reviewed_by && ` · reviewed by ${v.reviewed_by}`}
         </span>
-        <Button hint="Send this draft back. It will not be used. Your initials are recorded." size="sm" variant="outline" disabled={!reviewer} onClick={() => review("rejected")}>
+        <Button hint="Send this draft back. It will not be used. Your name is recorded." size="sm" variant="outline" disabled={!reviewer} onClick={() => review("rejected")}>
           Reject
         </Button>
-        <Button hint="Accept this draft for publishing. Your initials are recorded." size="sm" disabled={!reviewer} onClick={() => review("approved")}>
+        <Button hint="Accept this draft for publishing. Your name is recorded." size="sm" disabled={!reviewer} onClick={() => review("approved")}>
           Approve
         </Button>
       </footer>

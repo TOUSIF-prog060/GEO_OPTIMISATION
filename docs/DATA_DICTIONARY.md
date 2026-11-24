@@ -216,3 +216,69 @@ the frozen source copy sits in `data/raw/collected/` named by its SHA-256.
 Rows kept: `use_in_model = yes` and non-empty answer; with `--strict`, also `use_strict = TRUE`.
 `plan_group` is not a factor: it follows the engine exactly (ChatGPT and Claude paid; Gemini,
 Google AI Mode and Perplexity free).
+
+# Migration 008 — accounts and access control (production plan P1a)
+
+The app connects as the table owner, which bypasses row-level security. Migration 008 turns
+RLS on for **every** `public` table and revokes all `anon` / `authenticated` grants, so the
+Supabase Data API (reachable with the browser's publishable key) can read nothing. Before 008,
+15 tables had RLS off and were readable by anyone with that key, including `agent_runs` and the
+LangGraph `checkpoints`. New tables lose those grants by default.
+
+## organizations
+| Column | Type | Meaning |
+|---|---|---|
+| org_id | uuid PK | Customer account |
+| name | text | 1–120 chars |
+| created_at | timestamptz | |
+
+## workspaces
+One tracked brand and its competitors. P1a allows only one (see `create_workspace`): data
+tables are not scoped by workspace until P1b.
+
+| Column | Type | Meaning |
+|---|---|---|
+| workspace_id | uuid PK | Sent by the web app as `X-Workspace-Id` |
+| org_id | uuid FK → organizations | |
+| name | text | Shown in the sidebar |
+| slug | text unique | `^[a-z0-9][a-z0-9-]{1,62}$` |
+| config_path | text | YAML brand set used for now (P1b moves it into the database) |
+| created_at | timestamptz | |
+
+## memberships
+| Column | Type | Meaning |
+|---|---|---|
+| workspace_id | uuid FK, PK part | |
+| user_id | uuid, PK part | Supabase `auth.users.id` (FK with cascade delete when `auth` exists) |
+| email | text | Copied for display and audit |
+| role | text | `viewer` (read), `editor` (+ run, spend, draft, approve), `owner` (+ manage people) |
+| created_at | timestamptz | |
+
+## invitations
+Pending access for an email. Turned into a membership on the person's first sign-in **with a
+confirmed email**, then deleted.
+
+| Column | Type | Meaning |
+|---|---|---|
+| workspace_id | uuid FK, PK part | |
+| email | text, PK part | Lower-case |
+| role | text | As memberships |
+| invited_by | text | Inviter's email, or `bootstrap` |
+| created_at | timestamptz | |
+
+## audit_log
+Append-only record of who did what. Written in the same transaction as the action.
+
+| Column | Type | Meaning |
+|---|---|---|
+| audit_id | bigint identity PK | |
+| workspace_id | uuid FK | |
+| user_id, email | uuid, text | Who; null for system actions |
+| action | text | e.g. `recommendation.approved`, `draft.rejected`, `agent.reviewed`, `invitation.created`, `invitation.accepted`, `member.role_changed`, `member.removed`, `workspace.created` |
+| target | text | Id the action applied to |
+| detail | jsonb | Extra facts (new role, approved ids) |
+| at | timestamptz | |
+
+## Changed meaning
+- `recommendations.reviewed_by`, `content_variants.reviewed_by`, `experiments.created_by`: now
+  the signed-in person's email. Rows written before 008 hold typed initials.

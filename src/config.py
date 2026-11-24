@@ -73,6 +73,12 @@ class Settings(BaseModel):
     perplexity_api_key: str | None = None
     openai_api_key: str | None = None
     gemini_api_key: str | None = None
+    # Supabase Auth: the API checks each sign-in token with the auth server.
+    supabase_url: str | None = None
+    supabase_publishable_key: str | None = None
+    # Browser origins allowed to call the API (comma-separated in CORS_ORIGINS).
+    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    app_env: str = "development"
     project: ProjectConfig
 
     def require(self, field: str) -> str:
@@ -89,6 +95,12 @@ def load_project_config(path: Path | str = DEFAULT_CONFIG_PATH) -> ProjectConfig
     return ProjectConfig.model_validate(data)
 
 
+def _origins(raw: str | None) -> list[str]:
+    if not raw:
+        return ["http://localhost:3000", "http://127.0.0.1:3000"]
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
 @lru_cache
 def get_settings(config_path: str = str(DEFAULT_CONFIG_PATH)) -> Settings:
     load_dotenv(ROOT_DIR / ".env")
@@ -97,5 +109,13 @@ def get_settings(config_path: str = str(DEFAULT_CONFIG_PATH)) -> Settings:
         perplexity_api_key=os.getenv("PERPLEXITY_API_KEY") or None,
         openai_api_key=os.getenv("OPENAI_API_KEY") or None,
         gemini_api_key=os.getenv("GEMINI_API_KEY") or None,
+        supabase_url=(os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL") or None),
+        supabase_publishable_key=(
+            os.getenv("SUPABASE_PUBLISHABLE_KEY")
+            or os.getenv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY")
+            or None
+        ),
+        cors_origins=_origins(os.getenv("CORS_ORIGINS")),
+        app_env=os.getenv("APP_ENV", "development"),
         project=load_project_config(config_path),
     )

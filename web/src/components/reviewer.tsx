@@ -1,59 +1,33 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { UserCheck } from "lucide-react";
 
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useAuth } from "@/components/auth";
 
-const KEY = "bsb.reviewer";
-
-
-const listeners = new Set<() => void>();
-let memory = "";
-
-function read() {
-  try {
-    return localStorage.getItem(KEY) ?? memory;
-  } catch {
-    return memory; // storage blocked: keep it for this page only
-  }
-}
-
-/** Reviewer initials, remembered in this browser. Every approval records them. */
+/**
+ * Who approvals are recorded against: the signed-in person. Empty for viewers, so approve
+ * buttons stay disabled for them (the API refuses them too). The setter is kept so views
+ * written for typed initials keep working; it does nothing now.
+ */
 export function useReviewer() {
-  const reviewer = useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    read,
-    () => "",
-  );
-  const update = (v: string) => {
-    memory = v.toUpperCase().slice(0, 8);
-    try {
-      localStorage.setItem(KEY, memory);
-    } catch {
-      /* ignore */
-    }
-    listeners.forEach((l) => l());
-  };
+  const { me, workspace } = useAuth();
+  const canApprove = workspace && workspace.role !== "viewer";
+  const reviewer = canApprove ? (me?.user.email ?? "") : "";
+  const update = (v: string) => void v;
   return [reviewer, update] as const;
 }
 
-export function ReviewerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function ReviewerField({ value }: { value: string; onChange?: (v: string) => void }) {
   return (
-    <div className="flex items-center gap-2">
-      <Label htmlFor="reviewer" className="whitespace-nowrap text-sm text-muted-foreground">
-        Your initials
-      </Label>
-      <Input
-        id="reviewer"
-        className="w-20 uppercase"
-        placeholder="TS"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </div>
+    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+      <UserCheck className="size-4" />
+      {value ? (
+        <span>
+          Approvals are recorded as <span className="font-medium text-foreground">{value}</span>
+        </span>
+      ) : (
+        <span>Viewers can look but not approve. Ask an owner for the editor role.</span>
+      )}
+    </p>
   );
 }

@@ -149,3 +149,22 @@ Odds ratios are unchanged (they come from the unpenalised fit).
 
 Dashboard: new page "What drives visibility" (`/models`), fed by `GET /api/models` from the
 latest saved runs. It does no retraining and needs no database.
+
+## 2026-11-24: Production plan and phase P1a (accounts and access control)
+
+Plan: `docs/PRODUCTION_PLAN.md` (market comparison, gaps, sizing, phases P1–P6).
+Team choices: Supabase Auth for sign-in; a Postgres-backed job queue for P2; Vercel + Render
+for hosting in P3. Added `@supabase/supabase-js` (web) with approval. The API checks tokens
+with Supabase's `/auth/v1/user` through `httpx`, so no new Python package.
+
+Found and fixed: 15 tables had row-level security off while the `anon` role could read them,
+so `agent_runs` and LangGraph `checkpoints` were readable by anyone holding the publishable key
+(confirmed with a read of row counts only). Migration 008 enables RLS on every table and revokes
+`anon` / `authenticated` grants; verified afterwards that the public API gets "permission
+denied" and the app still reads normally.
+
+P1 is split. P1a (this change): sign-in on every route, roles (viewer / editor / owner),
+invitations, team page, audit log, approvals recorded against the signed-in user, CORS from
+settings. A test fails if any route is added without a role check. P1b (next): workspace id on
+every data table, per-workspace brand config in the database, and more than one workspace.
+Until then only one workspace may exist, so no customer can see another's data.

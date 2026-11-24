@@ -76,7 +76,7 @@ export default function OpportunitiesPage() {
   const review = async (o: Opportunity, status: "approved" | "rejected") => {
     if (!o.recommendation_id) return;
     try {
-      await api.post(`/recommendations/${o.recommendation_id}/review`, { status, reviewer });
+      await api.post(`/recommendations/${o.recommendation_id}/review`, { status });
       toast.success(status === "approved" ? "Action approved" : "Action rejected");
       opps.reload();
     } catch (e) {
@@ -196,19 +196,19 @@ export default function OpportunitiesPage() {
                         <StatusPill status={o.rec_status} /> {o.reviewed_by && `by ${o.reviewed_by}`}
                       </span>
                     )}
-                    <Button hint="Mark this fix as not worth doing. Your initials are recorded."
+                    <Button hint="Mark this fix as not worth doing. Your name is recorded."
                       size="sm"
                       variant="outline"
                       disabled={!reviewer}
-                      title={reviewer ? undefined : "Enter your initials first"}
+                      title={reviewer ? undefined : "Needs the editor role"}
                       onClick={() => review(o, "rejected")}
                     >
                       Reject
                     </Button>
-                    <Button hint="Agree this fix is worth doing. It can then be drafted in Write content. Your initials are recorded."
+                    <Button hint="Agree this fix is worth doing. It can then be drafted in Write content. Your name is recorded."
                       size="sm"
                       disabled={!reviewer}
-                      title={reviewer ? undefined : "Enter your initials first"}
+                      title={reviewer ? undefined : "Needs the editor role"}
                       onClick={() => review(o, "approved")}
                     >
                       Approve

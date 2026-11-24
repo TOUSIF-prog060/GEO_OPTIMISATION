@@ -6,7 +6,13 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useApi, useJob } from "@/hooks/use-api";
-import type { Job } from "@/lib/api";
+import { downloadFile, type Job } from "@/lib/api";
+
+function save(file: string) {
+  downloadFile(`/reports/${encodeURIComponent(file)}`, file).catch((e: Error) =>
+    toast.error("Download failed", { description: e.message }),
+  );
+}
 
 type Props = {
   kind: "run" | "evaluation";
@@ -26,12 +32,7 @@ export function ReportButton({ kind, runId, label, disabled, disabledReason, var
     if (!file) return;
     setLast(file);
     // Same-origin file download: a temporary link with the download attribute.
-    const link = document.createElement("a");
-    link.href = `/api/reports/${encodeURIComponent(file)}`;
-    link.download = file;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    save(file);
     if (format !== "pdf")
       toast.warning("Saved as a web page", {
         description: "Chrome or Edge was not found on the server, so the report could not be printed to PDF.",
@@ -66,12 +67,13 @@ export function ReportButton({ kind, runId, label, disabled, disabledReason, var
         <span className="text-xs text-muted-foreground">Runs every test first, about 10 seconds.</span>
       )}
       {last && !job.busy && (
-        <a
+        <button
+          type="button"
           className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-          href={`/api/reports/${encodeURIComponent(last)}`}
+          onClick={() => save(last)}
         >
           <FileText className="size-3" /> {last}
-        </a>
+        </button>
       )}
       {job.job?.status === "failed" && (
         <span className="max-w-xs text-right text-xs text-loss">{job.job.error}</span>
@@ -96,9 +98,10 @@ export function ReportList({ kind }: { kind?: "run" | "evaluation" }) {
       {rows.slice(0, 8).map((r) => (
         <li key={r.file} className="flex items-center gap-3 py-2">
           <FileText className="size-4 shrink-0 text-muted-foreground" />
-          <a
-            className="min-w-0 flex-1 truncate hover:text-primary hover:underline"
-            href={`/api/reports/${encodeURIComponent(r.file)}`}
+          <button
+            type="button"
+            className="min-w-0 flex-1 truncate text-left hover:text-primary hover:underline"
+            onClick={() => save(r.file)}
           >
             {r.kind === "run" ? "Visibility report" : "Evaluation report"} ·{" "}
             {new Date(r.created * 1000).toLocaleString("en-IN", {
@@ -107,7 +110,7 @@ export function ReportList({ kind }: { kind?: "run" | "evaluation" }) {
               hour: "2-digit",
               minute: "2-digit",
             })}
-          </a>
+          </button>
           <span className="num shrink-0 text-xs text-muted-foreground">{r.size_kb} KB</span>
         </li>
       ))}

@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
 from typing import Any, Literal
+from uuid import UUID
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from psycopg.types.numeric import FloatLoader
 from pydantic import BaseModel, Field
 
 from src import reporting, services
+from src.accounts import Access, InviteInput, Principal, Role
+from src.accounts import repository as accounts
 from src.api import queries
+from src.api.auth import Editor, Owner, SignedIn, Viewer
+from src.api.deps import db, settings_dep
 from src.api.jobs import Job, JobManager, ProgressFn
 from src.config import ROOT_DIR, Settings, get_settings
 from src.copilot import ingest_knowledge
@@ -54,34 +57,103 @@ from src.opportunities.repository import (
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Beyond the Search Bar API", version="0.1.0")
+app = FastAPI(title="Beyond the Search Bar API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=get_settings().cors_origins,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-Workspace-Id"],
 )
 jobs = JobManager()
 
-
-def db() -> Iterator[psycopg.Connection]:
-    try:
-        conn = get_conn()
-    except Exception as exc:
-        logger.exception("DB connection failed")
-        raise HTTPException(503, f"Database unavailable: {exc}") from exc
-    # JSON for the browser: numeric -> float (Decimal would serialise as a string)
-    conn.adapters.register_loader("numeric", FloatLoader)
-    with conn:
-        yield conn
-
-
-def settings_dep() -> Settings:
-    return get_settings()
-
-
 Conn = Depends(db)
 Cfg = Depends(settings_dep)
+
+# Every route needs a role, except these. tests/test_auth.py enforces it.
+PUBLIC_ROUTES = {"/api/health"}
+SIGNED_IN_ROUTES = {"/api/me"}  # signed in, no workspace needed yet
+
+
+# ---------------------------------------------------------------- accounts
+
+
+@app.get("/api/me")
+def me(who: Principal = SignedIn, conn: psycopg.Connection = Conn) -> dict:
+    """Who is signed in and which workspaces they can open. Accepts pending invitations."""
+    accepted = accounts.accept_invitations(conn, who)
+    return {
+        "user": who.model_dump(),
+        "workspaces": [w.model_dump() for w in accounts.list_workspaces_for(conn, who.user_id)],
+        "accepted_invitations": accepted,
+    }
+
+
+@app.get("/api/workspace/members")
+def members(access: Access = Viewer, conn: psycopg.Connection = Conn) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "members": [m.model_dump() for m in accounts.list_members(conn, access.workspace_id)],
+        "invitations": [],
+        "your_role": access.role,
+    }
+    if access.can("owner"):
+        out["invitations"] = [
+            i.model_dump() for i in accounts.list_invitations(conn, access.workspace_id)
+        ]
+    return out
+
+
+@app.post("/api/workspace/invitations")
+def invite(body: InviteInput, access: Access = Owner, conn: psycopg.Connection = Conn) -> dict:
+    try:
+        accounts.invite(conn, access.workspace_id, access.principal, body.email, body.role)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"invited": body.email, "role": body.role}
+
+
+@app.delete("/api/workspace/invitations/{email}")
+def cancel_invite(email: str, access: Access = Owner, conn: psycopg.Connection = Conn) -> dict:
+    try:
+        gone = accounts.cancel_invitation(conn, access.workspace_id, access.principal, email)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not gone:
+        raise HTTPException(404, "No such invitation.")
+    return {"cancelled": email}
+
+
+class RoleBody(BaseModel):
+    role: Role
+
+
+@app.patch("/api/workspace/members/{user_id}")
+def set_role(user_id: UUID, body: RoleBody, access: Access = Owner,
+             conn: psycopg.Connection = Conn) -> dict:  # fmt: skip
+    try:
+        ok = accounts.change_role(
+            conn, access.workspace_id, access.principal, str(user_id), body.role
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not ok:
+        raise HTTPException(404, "No such member.")
+    return {"user_id": str(user_id), "role": body.role}
+
+
+@app.delete("/api/workspace/members/{user_id}")
+def remove(user_id: UUID, access: Access = Owner, conn: psycopg.Connection = Conn) -> dict:
+    try:
+        ok = accounts.remove_member(conn, access.workspace_id, access.principal, str(user_id))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not ok:
+        raise HTTPException(404, "No such member.")
+    return {"removed": str(user_id)}
+
+
+@app.get("/api/workspace/audit")
+def audit(limit: int = 100, access: Access = Owner, conn: psycopg.Connection = Conn) -> list:
+    return accounts.list_audit(conn, access.workspace_id, max(1, min(limit, 500)))
 
 
 # ---------------------------------------------------------------- status & overview
@@ -92,7 +164,7 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/status")
+@app.get("/api/status", dependencies=[Viewer])
 def status(settings: Settings = Cfg) -> dict[str, Any]:
     ok, msg = check_connection() if settings.supabase_db_url else (False, "SUPABASE_DB_URL not set")
     p = settings.project
@@ -117,7 +189,7 @@ def status(settings: Settings = Cfg) -> dict[str, Any]:
     }
 
 
-@app.get("/api/overview")
+@app.get("/api/overview", dependencies=[Viewer])
 def overview(conn: psycopg.Connection = Conn) -> dict[str, Any]:
     history = reporting.visibility_history(conn)
     return {
@@ -135,7 +207,7 @@ def overview(conn: psycopg.Connection = Conn) -> dict[str, Any]:
 # ---------------------------------------------------------------- discovery
 
 
-@app.get("/api/panels")
+@app.get("/api/panels", dependencies=[Viewer])
 def panels() -> list[dict[str, Any]]:
     out = []
     for path in sorted(REFERENCE_DIR.glob("prompt_panel_*.csv")):
@@ -159,7 +231,7 @@ def _discovery_input(body: DiscoveryBody) -> DiscoveryInput:
                           prompt_ids=body.prompt_ids)  # fmt: skip
 
 
-@app.post("/api/discovery/plan")
+@app.post("/api/discovery/plan", dependencies=[Editor])
 def discovery_plan(body: DiscoveryBody, settings: Settings = Cfg) -> dict[str, Any]:
     try:
         return plan_discovery(_discovery_input(body), settings).model_dump()
@@ -167,7 +239,7 @@ def discovery_plan(body: DiscoveryBody, settings: Settings = Cfg) -> dict[str, A
         raise HTTPException(400, str(exc)) from exc
 
 
-@app.post("/api/jobs/discovery")
+@app.post("/api/jobs/discovery", dependencies=[Editor])
 def start_discovery(body: DiscoveryBody, settings: Settings = Cfg) -> Job:
     try:
         plan = plan_discovery(_discovery_input(body), settings)
@@ -217,7 +289,7 @@ def _custom_prompts(body: AskBody, conn: psycopg.Connection) -> list[PromptRow]:
     return list(rows.values())
 
 
-@app.post("/api/ask/plan")
+@app.post("/api/ask/plan", dependencies=[Editor])
 def ask_plan(
     body: AskBody, settings: Settings = Cfg, conn: psycopg.Connection = Conn
 ) -> dict[str, Any]:
@@ -230,7 +302,7 @@ def ask_plan(
         raise HTTPException(400, str(exc)) from exc
 
 
-@app.post("/api/jobs/ask")
+@app.post("/api/jobs/ask", dependencies=[Editor])
 def start_ask(body: AskBody, settings: Settings = Cfg, conn: psycopg.Connection = Conn) -> Job:
     """Ask custom questions (billed), then measure the answers (free). Runs are 'adhoc', so
     they never mix into the panel-based headline numbers."""
@@ -258,12 +330,12 @@ def start_ask(body: AskBody, settings: Settings = Cfg, conn: psycopg.Connection 
     return jobs.submit("ask", body.model_dump(), run)
 
 
-@app.get("/api/custom-questions")
+@app.get("/api/custom-questions", dependencies=[Viewer])
 def custom_questions(conn: psycopg.Connection = Conn) -> list[dict[str, Any]]:
     return queries.list_custom_questions(conn)
 
 
-@app.get("/api/ask/answers")
+@app.get("/api/ask/answers", dependencies=[Viewer])
 def ask_answers(run_ids: str, conn: psycopg.Connection = Conn) -> list[dict[str, Any]]:
     """Answers of several runs (one per engine), for the side-by-side view."""
     out: list[dict[str, Any]] = []
@@ -275,12 +347,12 @@ def ask_answers(run_ids: str, conn: psycopg.Connection = Conn) -> list[dict[str,
 # ---------------------------------------------------------------- runs & diagnostics
 
 
-@app.get("/api/runs")
+@app.get("/api/runs", dependencies=[Viewer])
 def runs(conn: psycopg.Connection = Conn) -> list[dict[str, Any]]:
     return queries.list_runs_full(conn)
 
 
-@app.get("/api/runs/{run_id}")
+@app.get("/api/runs/{run_id}", dependencies=[Viewer])
 def run(run_id: str, conn: psycopg.Connection = Conn) -> dict[str, Any]:
     row = queries.run_detail(conn, run_id)
     if not row:
@@ -288,7 +360,7 @@ def run(run_id: str, conn: psycopg.Connection = Conn) -> dict[str, Any]:
     return row
 
 
-@app.get("/api/runs/{run_id}/visibility")
+@app.get("/api/runs/{run_id}/visibility", dependencies=[Viewer])
 def visibility(run_id: str, conn: psycopg.Connection = Conn) -> dict[str, Any]:
     return {
         "visibility": load_visibility(conn, run_id),
@@ -299,7 +371,7 @@ def visibility(run_id: str, conn: psycopg.Connection = Conn) -> dict[str, Any]:
     }
 
 
-@app.get("/api/runs/{run_id}/responses")
+@app.get("/api/runs/{run_id}/responses", dependencies=[Viewer])
 def responses(run_id: str, limit: int = 300, conn: psycopg.Connection = Conn) -> list[dict]:
     return queries.list_responses(conn, run_id, limit)
 
@@ -310,7 +382,7 @@ class DiagnoseBody(BaseModel):
     check_accuracy: bool = False
 
 
-@app.post("/api/jobs/diagnose")
+@app.post("/api/jobs/diagnose", dependencies=[Editor])
 def start_diagnose(body: DiagnoseBody, settings: Settings = Cfg) -> Job:
     if (body.label_sentiment or body.check_accuracy) and not settings.openai_api_key:
         raise HTTPException(400, "LLM labelling needs OPENAI_API_KEY.")
@@ -324,12 +396,12 @@ def start_diagnose(body: DiagnoseBody, settings: Settings = Cfg) -> Job:
 # ---------------------------------------------------------------- opportunities
 
 
-@app.get("/api/opportunities")
+@app.get("/api/opportunities", dependencies=[Viewer])
 def opportunities(run_id: str | None = None, conn: psycopg.Connection = Conn) -> list[dict]:
     return list_opportunities(conn, run_id)
 
 
-@app.get("/api/opportunities/{opportunity_id}/evidence")
+@app.get("/api/opportunities/{opportunity_id}/evidence", dependencies=[Viewer])
 def evidence(opportunity_id: str, conn: psycopg.Connection = Conn) -> list[dict]:
     return load_evidence(conn, opportunity_id)
 
@@ -338,7 +410,7 @@ class RunBody(BaseModel):
     run_id: str
 
 
-@app.post("/api/jobs/opportunities")
+@app.post("/api/jobs/opportunities", dependencies=[Editor])
 def start_opportunities(body: RunBody) -> Job:
     def run(progress: ProgressFn) -> dict[str, Any]:
         found = services.opportunities_for(body.run_id)
@@ -348,25 +420,31 @@ def start_opportunities(body: RunBody) -> Job:
 
 
 class ReviewBody(BaseModel):
+    """The reviewer is the signed-in person; any `reviewer` sent by older clients is ignored."""
+
     status: Literal["approved", "rejected", "proposed", "draft"]
-    reviewer: str = Field(min_length=1, max_length=16)
-    notes: str = ""
+    notes: str = Field("", max_length=2000)
 
 
 @app.post("/api/recommendations/{recommendation_id}/review")
-def review_rec(recommendation_id: str, body: ReviewBody,
+def review_rec(recommendation_id: str, body: ReviewBody, access: Access = Editor,
                conn: psycopg.Connection = Conn) -> dict[str, str]:  # fmt: skip
+    who = access.principal
     try:
-        review_recommendation(conn, recommendation_id, body.status, body.reviewer, body.notes)
+        # Audit first: review_recommendation commits, so both land in one transaction.
+        accounts.record(conn, access.workspace_id, who, f"recommendation.{body.status}",
+                        recommendation_id)  # fmt: skip
+        review_recommendation(conn, recommendation_id, body.status, who.email, body.notes)
     except ValueError as exc:
+        conn.rollback()
         raise HTTPException(400, str(exc)) from exc
-    return {"status": body.status}
+    return {"status": body.status, "reviewer": who.email}
 
 
 # ---------------------------------------------------------------- copilot
 
 
-@app.get("/api/knowledge")
+@app.get("/api/knowledge", dependencies=[Viewer])
 def knowledge(conn: psycopg.Connection = Conn) -> dict[str, Any]:
     try:
         local = [{"doc_id": d.doc_id, "title": d.title, "source_url": d.source_url,
@@ -377,7 +455,7 @@ def knowledge(conn: psycopg.Connection = Conn) -> dict[str, Any]:
     return {"stats": kb_stats(conn), "local_docs": local, "error": error}
 
 
-@app.post("/api/jobs/ingest")
+@app.post("/api/jobs/ingest", dependencies=[Editor])
 def start_ingest(settings: Settings = Cfg) -> Job:
     if not settings.openai_api_key:
         raise HTTPException(400, "Embedding needs OPENAI_API_KEY.")
@@ -389,12 +467,12 @@ def start_ingest(settings: Settings = Cfg) -> Job:
     return jobs.submit("ingest", {}, run)
 
 
-@app.get("/api/variants")
+@app.get("/api/variants", dependencies=[Viewer])
 def variants(opportunity_id: str | None = None, conn: psycopg.Connection = Conn) -> list[dict]:
     return list_variants(conn, opportunity_id)
 
 
-@app.get("/api/chunks")
+@app.get("/api/chunks", dependencies=[Viewer])
 def chunks(ids: str, conn: psycopg.Connection = Conn) -> list[dict]:
     try:
         chunk_ids = [int(x) for x in ids.split(",") if x]
@@ -407,7 +485,7 @@ class OpportunityBody(BaseModel):
     opportunity_id: str
 
 
-@app.post("/api/jobs/draft")
+@app.post("/api/jobs/draft", dependencies=[Editor])
 def start_draft(body: OpportunityBody, settings: Settings = Cfg) -> Job:
     if not settings.openai_api_key:
         raise HTTPException(400, "Drafting needs OPENAI_API_KEY.")
@@ -419,25 +497,29 @@ def start_draft(body: OpportunityBody, settings: Settings = Cfg) -> Job:
 
 
 @app.post("/api/variants/{variant_id}/review")
-def review_draft(variant_id: str, body: ReviewBody) -> dict[str, str]:
+def review_draft(variant_id: str, body: ReviewBody, access: Access = Editor,
+                 conn: psycopg.Connection = Conn) -> dict[str, str]:  # fmt: skip
+    who = access.principal
     try:
-        services.review(variant_id, body.status, body.reviewer, body.notes)
+        services.review(variant_id, body.status, who.email, body.notes)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"status": body.status}
+    accounts.record(conn, access.workspace_id, who, f"draft.{body.status}", variant_id)
+    conn.commit()
+    return {"status": body.status, "reviewer": who.email}
 
 
 # ---------------------------------------------------------------- agent
 
 
-@app.get("/api/agent/runs")
+@app.get("/api/agent/runs", dependencies=[Viewer])
 def agent_runs() -> list[dict]:
     from src.agent.tools import list_agent_runs
 
     return list_agent_runs()
 
 
-@app.get("/api/agent/runs/{thread_id}")
+@app.get("/api/agent/runs/{thread_id}", dependencies=[Viewer])
 def agent_run(thread_id: str, settings: Settings = Cfg) -> dict[str, Any]:
     from src.agent import get_run, postgres_checkpointer
     from src.agent.tools import PostgresAgentTools
@@ -458,7 +540,7 @@ class AgentBody(BaseModel):
     check_accuracy: bool = False
 
 
-@app.post("/api/jobs/agent")
+@app.post("/api/jobs/agent", dependencies=[Editor])
 def start_agent(body: AgentBody, settings: Settings = Cfg) -> Job:
     from src.agent import postgres_checkpointer, start_run
     from src.agent.tools import PostgresAgentTools
@@ -476,32 +558,37 @@ def start_agent(body: AgentBody, settings: Settings = Cfg) -> Job:
 class ResumeBody(BaseModel):
     approved: list[str] = []
     rejected: list[str] = []
-    reviewer: str = Field(min_length=1, max_length=16)
-    notes: str = ""
+    notes: str = Field("", max_length=2000)
 
 
 @app.post("/api/jobs/agent/{thread_id}/resume")
-def resume_agent(thread_id: str, body: ResumeBody, settings: Settings = Cfg) -> Job:
+def resume_agent(thread_id: str, body: ResumeBody, access: Access = Editor,
+                 settings: Settings = Cfg, conn: psycopg.Connection = Conn) -> Job:  # fmt: skip
     from src.agent import postgres_checkpointer, resume_run
     from src.agent.tools import PostgresAgentTools
 
+    decision = {**body.model_dump(), "reviewer": access.principal.email}
+    accounts.record(conn, access.workspace_id, access.principal, "agent.reviewed", thread_id,
+                    {"approved": body.approved, "rejected": body.rejected})  # fmt: skip
+    conn.commit()
+
     def run(progress: ProgressFn) -> dict[str, Any]:
         with postgres_checkpointer(settings.require("supabase_db_url")) as cp:
-            st, pending, _ = resume_run(PostgresAgentTools(), cp, thread_id, body.model_dump())
+            st, pending, _ = resume_run(PostgresAgentTools(), cp, thread_id, decision)
         return {"thread_id": thread_id, "status": st}
 
-    return jobs.submit("agent_resume", {"thread_id": thread_id, **body.model_dump()}, run)
+    return jobs.submit("agent_resume", {"thread_id": thread_id, **decision}, run)
 
 
 # ---------------------------------------------------------------- experiments
 
 
-@app.get("/api/experiments")
+@app.get("/api/experiments", dependencies=[Viewer])
 def experiments(conn: psycopg.Connection = Conn) -> list[dict]:
     return list_experiments(conn)
 
 
-@app.get("/api/experiments/{experiment_id}/results")
+@app.get("/api/experiments/{experiment_id}/results", dependencies=[Viewer])
 def experiment_results(experiment_id: str, conn: psycopg.Connection = Conn) -> list[dict]:
     return load_results(conn, experiment_id)
 
@@ -511,17 +598,16 @@ class ExperimentBody(BaseModel):
     design: Literal["content_variant", "repeat_baseline"] = "content_variant"
     variant_id: str | None = None
     opportunity_id: str | None = None
-    created_by: str = "user"
 
 
 @app.post("/api/experiments")
-def plan_experiment(body: ExperimentBody) -> dict[str, str]:
+def plan_experiment(body: ExperimentBody, access: Access = Editor) -> dict[str, str]:
     try:
         eid = services.plan_experiment(
             body.variant_id,
             body.opportunity_id,
             body.baseline_run_id,
-            body.created_by,
+            access.principal.email,
             body.design,
         )
     except (ValueError, KeyError) as exc:
@@ -533,7 +619,7 @@ class RetestBody(BaseModel):
     repeats: int = Field(3, ge=1, le=5)
 
 
-@app.post("/api/jobs/experiments/{experiment_id}/retest")
+@app.post("/api/jobs/experiments/{experiment_id}/retest", dependencies=[Editor])
 def start_retest(experiment_id: str, body: RetestBody) -> Job:
     def run(progress: ProgressFn) -> Any:
         return services.retest(experiment_id, body.repeats).model_dump()
@@ -544,7 +630,7 @@ def start_retest(experiment_id: str, body: RetestBody) -> Job:
 # ---------------------------------------------------------------- validation
 
 
-@app.get("/api/validation")
+@app.get("/api/validation", dependencies=[Viewer])
 def validation(conn: psycopg.Connection = Conn) -> list[dict[str, Any]]:
     cur = conn.execute(
         """
@@ -558,7 +644,7 @@ def validation(conn: psycopg.Connection = Conn) -> list[dict[str, Any]]:
     return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
 
 
-@app.get("/api/validation/{sample_version}")
+@app.get("/api/validation/{sample_version}", dependencies=[Viewer])
 def validation_report(sample_version: str, conn: psycopg.Connection = Conn) -> dict | None:
     labels = load_labels(conn, sample_version)
     if not labels:
@@ -571,7 +657,7 @@ def validation_report(sample_version: str, conn: psycopg.Connection = Conn) -> d
 # ---------------------------------------------------------------- PDF reports
 
 
-@app.get("/api/models")
+@app.get("/api/models", dependencies=[Viewer])
 def models() -> dict[str, Any]:
     """Latest visibility-model results (main and strict sets) with a robustness verdict."""
     from src.modelling.results import model_insights
@@ -589,7 +675,7 @@ class ReportBody(BaseModel):
     run_id: str | None = None
 
 
-@app.post("/api/jobs/report")
+@app.post("/api/jobs/report", dependencies=[Editor])
 def start_report(body: ReportBody) -> Job:
     """Build a PDF report in the background; download it from /api/reports/{file}."""
     if body.kind == "run" and not body.run_id:
@@ -609,7 +695,7 @@ def start_report(body: ReportBody) -> Job:
     return jobs.submit("report", body.model_dump(), run)
 
 
-@app.get("/api/reports")
+@app.get("/api/reports", dependencies=[Viewer])
 def list_reports() -> list[dict[str, Any]]:
     out = []
     for prefix, folder in REPORT_DIRS.items():
@@ -620,7 +706,7 @@ def list_reports() -> list[dict[str, Any]]:
     return sorted(out, key=lambda r: r["created"], reverse=True)[:30]
 
 
-@app.get("/api/reports/{name}")
+@app.get("/api/reports/{name}", dependencies=[Viewer])
 def download_report(name: str) -> FileResponse:
     m = _REPORT_NAME.match(name)
     if not m:
@@ -635,12 +721,12 @@ def download_report(name: str) -> FileResponse:
 # ---------------------------------------------------------------- jobs
 
 
-@app.get("/api/jobs")
+@app.get("/api/jobs", dependencies=[Viewer])
 def list_jobs() -> list[Job]:
     return jobs.list()
 
 
-@app.get("/api/jobs/{job_id}")
+@app.get("/api/jobs/{job_id}", dependencies=[Viewer])
 def get_job(job_id: str) -> Job:
     job = jobs.get(job_id)
     if not job:

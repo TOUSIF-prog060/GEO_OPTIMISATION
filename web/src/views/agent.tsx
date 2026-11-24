@@ -76,7 +76,7 @@ function Review({ detail, reviewer, onDone }: { detail: AgentDetail; reviewer: s
         ))}
         {!drafts.length && <p className="text-sm text-muted-foreground">No drafts were produced.</p>}
       </ul>
-      <Button hint="Send your approve/reject choices back to the agent so it can finish. Enter your initials first."
+      <Button hint="Send your approve/reject choices back to the agent so it can finish. Needs the editor role."
         className="mt-4"
         disabled={!reviewer || resume.busy}
         onClick={() =>
@@ -85,7 +85,6 @@ function Review({ detail, reviewer, onDone }: { detail: AgentDetail; reviewer: s
             {
               approved: Object.keys(choice).filter((k) => choice[k] === "approve"),
               rejected: Object.keys(choice).filter((k) => choice[k] === "reject"),
-              reviewer,
             },
             "Resuming agent",
           )
@@ -93,7 +92,7 @@ function Review({ detail, reviewer, onDone }: { detail: AgentDetail; reviewer: s
       >
         Submit review and continue
       </Button>
-      {!reviewer && <p className="mt-2 text-xs text-muted-foreground">Enter your initials at the top first.</p>}
+      {!reviewer && <p className="mt-2 text-xs text-muted-foreground">Only editors and owners can send decisions.</p>}
       <div className="mt-3">
         <JobBar job={resume.job} />
       </div>

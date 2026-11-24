@@ -96,11 +96,14 @@ pip install -e ".[dev]"
 
 # 3. Secrets
 copy .env.example .env          # macOS/Linux: cp .env.example .env
-#   then fill in SUPABASE_DB_URL, PERPLEXITY_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY
+#   then fill in SUPABASE_DB_URL, the engine keys, and NEXT_PUBLIC_SUPABASE_URL /
+#   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (sign-in)
 
-# 4. Database
+# 4. Database and first workspace
 python -m src.db                # applies db/migrations/*.sql
-#   (or paste db/migrations/002_core_schema.sql into the Supabase SQL editor)
+python scripts/bootstrap_workspace.py --owner you@company.com
+#   then open the dashboard, "Create account" with that email, and confirm it.
+#   Invite teammates from the Team page (viewer, editor or owner).
 
 # 5. Dashboard (needs Node.js 20+)
 cd web && npm install && cd ..

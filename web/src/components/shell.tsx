@@ -1,10 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { BarChart3, Compass, House, Menu, MessagesSquare, ShieldCheck, Wrench } from "lucide-react";
-import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  BarChart3,
+  Compass,
+  House,
+  Loader2,
+  LogOut,
+  Menu,
+  MessagesSquare,
+  ShieldCheck,
+  Users,
+  Wrench,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 
+import { useAuth } from "@/components/auth";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { startTour, Tour } from "@/components/tour";
 import { Button } from "@/components/ui/button";
@@ -53,6 +65,8 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
         </span>
       </Link>
 
+      <WorkspaceBlock />
+
       <Link href="/" onClick={onNavigate} className={item(path === "/")} data-tour="nav-home">
         <span className={icon(path === "/")}>
           <House className="size-4" />
@@ -87,6 +101,16 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
           })}
         </ol>
       </div>
+
+      <Link href="/team" onClick={onNavigate} className={item(path.startsWith("/team"))} data-tour="nav-team">
+        <span className={icon(path.startsWith("/team"))}>
+          <Users className="size-4" />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-medium">Team</span>
+          <span className="block text-xs text-muted-foreground">Who can see and change things</span>
+        </span>
+      </Link>
 
       <div className="mt-auto flex flex-col gap-4 px-1 pb-2">
         <Button
@@ -132,8 +156,61 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
           </details>
         )}
         <ThemeToggle />
+        <Account />
       </div>
     </nav>
+  );
+}
+
+export const ROLE_TEXT = { owner: "Owner", editor: "Editor", viewer: "Viewer" } as const;
+export const ROLE_NOTE = {
+  viewer: "can look at everything, but not run, spend or approve.",
+  editor: "can also ask the AI engines, draft content and approve fixes.",
+  owner: "can also invite people and change their roles.",
+} as const;
+
+function WorkspaceBlock() {
+  const { me, workspace, setWorkspace } = useAuth();
+  if (!workspace) return null;
+  const many = (me?.workspaces.length ?? 0) > 1;
+  return (
+    <div className="mx-1 rounded-lg border bg-card px-3 py-2.5 text-xs">
+      <p className="text-muted-foreground">Workspace</p>
+      {many ? (
+        <select
+          aria-label="Switch workspace"
+          className="mt-0.5 w-full bg-transparent text-sm font-medium"
+          value={workspace.workspace_id}
+          onChange={(e) => setWorkspace(e.target.value)}
+        >
+          {me!.workspaces.map((w) => (
+            <option key={w.workspace_id} value={w.workspace_id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <p className="mt-0.5 truncate text-sm font-medium">{workspace.name}</p>
+      )}
+      <p className="mt-1 text-muted-foreground">
+        <span className="font-medium text-foreground">{ROLE_TEXT[workspace.role]}</span>: {ROLE_NOTE[workspace.role]}
+      </p>
+    </div>
+  );
+}
+
+function Account() {
+  const { me, signOut } = useAuth();
+  if (!me) return null;
+  return (
+    <div className="flex items-center gap-2 border-t px-2 pt-3 text-xs">
+      <span className="min-w-0 flex-1 truncate text-muted-foreground" title={me.user.email}>
+        {me.user.email}
+      </span>
+      <Button variant="ghost" size="sm" onClick={() => void signOut()} hint="Sign out of this browser.">
+        <LogOut /> Sign out
+      </Button>
+    </div>
   );
 }
 
@@ -141,7 +218,60 @@ function Dot({ ok }: { ok: boolean }) {
   return <span aria-hidden className={cn("size-1.5 rounded-full", ok ? "bg-gain" : "bg-muted-foreground/40")} />;
 }
 
+// Pages shown without the app frame or a sign-in check.
+const BARE = new Set(["/sign-in"]);
+
 export function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const router = useRouter();
+  const auth = useAuth();
+  const bare = BARE.has(path);
+  const out = auth.status === "signed-out" || auth.status === "not-configured";
+
+  useEffect(() => {
+    if (!bare && out) router.replace(`/sign-in?next=${encodeURIComponent(path)}`);
+  }, [bare, out, path, router]);
+
+  if (bare) return <>{children}</>;
+  if (auth.status !== "signed-in") return <Centered><Loader2 className="size-5 animate-spin text-muted-foreground" /></Centered>;
+  if (auth.meError)
+    return (
+      <Centered>
+        <p className="font-medium">We could not load your account.</p>
+        <p className="mt-1 text-sm text-muted-foreground">{auth.meError}</p>
+        <div className="mt-4 flex justify-center gap-2">
+          <Button onClick={auth.reloadMe}>Try again</Button>
+          <Button variant="outline" onClick={() => void auth.signOut()}>Sign out</Button>
+        </div>
+      </Centered>
+    );
+  if (!auth.workspace)
+    return (
+      <Centered>
+        <p className="font-[family-name:var(--font-bricolage)] text-xl font-semibold">You are signed in, but not in a workspace yet</p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          Ask a workspace owner to invite <span className="font-medium text-foreground">{auth.me?.user.email}</span> from
+          the Team page. {auth.me?.user.email_verified ? "" : "Confirm your email first: invitations only open for confirmed addresses. "}
+          Then come back and refresh.
+        </p>
+        <div className="mt-5 flex justify-center gap-2">
+          <Button onClick={auth.reloadMe}>Check again</Button>
+          <Button variant="outline" onClick={() => void auth.signOut()}>Sign out</Button>
+        </div>
+      </Centered>
+    );
+  return <Frame key={auth.workspace.workspace_id}>{children}</Frame>;
+}
+
+function Centered({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="grid min-h-dvh place-items-center px-4">
+      <div className="max-w-md text-center">{children}</div>
+    </div>
+  );
+}
+
+function Frame({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="flex min-h-dvh">

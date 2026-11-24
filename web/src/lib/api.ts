@@ -1,4 +1,7 @@
 // Typed client for the Python API (proxied at /api by next.config.ts).
+// Every request carries the Supabase session token and the chosen workspace.
+import { readLocal } from "@/lib/local-store";
+import { accessToken } from "@/lib/supabase";
 
 export type Provider = { name: string; model: string; enabled: boolean; has_key: boolean };
 
@@ -326,17 +329,51 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export const WORKSPACE_KEY = "bsb.workspace";
+
+/** Listeners told when the API rejects the session (expired or signed out elsewhere). */
+export const sessionExpired = new Set<() => void>();
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const h: Record<string, string> = {};
+  const token = await accessToken();
+  if (token) h.authorization = `Bearer ${token}`;
+  const ws = readLocal(WORKSPACE_KEY);
+  if (ws) h["x-workspace-id"] = ws;
+  return h;
+}
+
+async function send(path: string, init?: RequestInit): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
       ...init,
-      headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+      headers: { "content-type": "application/json", ...(await authHeaders()), ...(init?.headers ?? {}) },
       cache: "no-store",
     });
   } catch {
     throw new ApiError(0, "Can't reach the API. Start it with: uvicorn src.api.main:app --port 8000");
   }
+  if (res.status === 401) sessionExpired.forEach((l) => l());
+  return res;
+}
+
+/** Download a file the API serves (it needs the session header, so a plain link won't do). */
+export async function downloadFile(path: string, filename: string) {
+  const res = await send(path);
+  if (!res.ok) throw new ApiError(res.status, res.status === 404 ? "File not found" : res.statusText);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await send(path, init);
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -355,7 +392,22 @@ export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "POST", body: JSON.stringify(body ?? {}) }),
+  patch: <T>(path: string, body?: unknown) =>
+    request<T>(path, { method: "PATCH", body: JSON.stringify(body ?? {}) }),
+  del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
+
+// Accounts (src/accounts). Roles: viewer reads, editor runs and approves, owner manages people.
+export type Role = "viewer" | "editor" | "owner";
+export type WorkspaceSummary = { workspace_id: string; name: string; slug: string; org_name: string; role: Role };
+export type Me = {
+  user: { user_id: string; email: string; email_verified: boolean };
+  workspaces: WorkspaceSummary[];
+  accepted_invitations: string[];
+};
+export type Member = { user_id: string; email: string; role: Role; created_at: string };
+export type Invitation = { email: string; role: Role; invited_by: string; created_at: string };
+export type Members = { members: Member[]; invitations: Invitation[]; your_role: Role };
 
 // Visibility models (src/modelling): latest training runs, read from reports/models.
 export type ModelSummary = {

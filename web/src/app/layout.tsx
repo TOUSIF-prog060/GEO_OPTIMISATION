@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Bricolage_Grotesque, Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 
+import { AuthProvider } from "@/components/auth";
 import { Shell } from "@/components/shell";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -30,7 +31,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-dvh bg-background text-foreground">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <TooltipProvider>
-            <Shell>{children}</Shell>
+            <AuthProvider>
+              <Shell>{children}</Shell>
+            </AuthProvider>
             <Toaster richColors position="bottom-right" />
           </TooltipProvider>
         </ThemeProvider>

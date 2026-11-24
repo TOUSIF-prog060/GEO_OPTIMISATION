@@ -7,6 +7,10 @@ import { useSyncExternalStore } from "react";
 const memory = new Map<string, string>();
 const listeners = new Set<() => void>();
 
+export function readLocal(key: string): string | null {
+  return read(key);
+}
+
 function read(key: string): string | null {
   try {
     return localStorage.getItem(key) ?? memory.get(key) ?? null;

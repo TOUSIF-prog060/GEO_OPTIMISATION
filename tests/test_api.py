@@ -6,7 +6,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api import main
+from src.accounts import Access, Principal
+from src.api import auth, main
 from src.api.jobs import JobManager
 from src.config import Settings, load_project_config
 
@@ -65,12 +66,25 @@ class FakeConn:
     def __exit__(self, *a):
         return False
 
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+OWNER = Access(principal=Principal(user_id="u1", email="ts@x.com", email_verified=True),
+               workspace_id="11111111-1111-1111-1111-111111111111", role="owner")  # fmt: skip
+
 
 @pytest.fixture
 def client(monkeypatch) -> TestClient:
     settings = Settings(project=load_project_config(), gemini_api_key="g")
     main.app.dependency_overrides[main.settings_dep] = lambda: settings
     main.app.dependency_overrides[main.db] = lambda: FakeConn()
+    # Signed in as a workspace owner; access rules themselves are tested in test_auth.py.
+    main.app.dependency_overrides[auth.workspace_role] = lambda: OWNER
+    monkeypatch.setattr(main.accounts, "record", lambda *a, **k: None)
     main.jobs = JobManager()
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
@@ -134,11 +148,9 @@ def test_llm_steps_need_openai_key(client: TestClient) -> None:
 def test_review_validates_status(client: TestClient, monkeypatch) -> None:
     calls: list[Any] = []
     monkeypatch.setattr(main, "review_recommendation", lambda *a: calls.append(a))
-    ok = client.post(
-        "/api/recommendations/r1/review", json={"status": "approved", "reviewer": "TS"}
-    )
-    assert ok.status_code == 200 and calls[0][1:] == ("r1", "approved", "TS", "")
-    bad = client.post("/api/recommendations/r1/review", json={"status": "maybe", "reviewer": "TS"})
+    ok = client.post("/api/recommendations/r1/review", json={"status": "approved"})
+    assert ok.status_code == 200 and calls[0][1:] == ("r1", "approved", "ts@x.com", "")
+    bad = client.post("/api/recommendations/r1/review", json={"status": "maybe"})
     assert bad.status_code == 422
 
 
