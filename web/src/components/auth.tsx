@@ -5,12 +5,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 
 import { api, ApiError, sessionExpired, WORKSPACE_KEY, type Me, type WorkspaceSummary } from "@/lib/api";
 import { useLocal, writeLocal } from "@/lib/local-store";
-import { authConfigured, supabase } from "@/lib/supabase";
+import { authConfigured, authRequired, supabase } from "@/lib/supabase";
 
 type Status = "loading" | "signed-out" | "signed-in" | "not-configured";
 
 type AuthState = {
   status: Status;
+  /** False when sign-in is turned off: everyone is the local owner. */
+  required: boolean;
   session: Session | null;
   me: Me | null;
   meError: string | null;
@@ -29,7 +31,8 @@ export function useAuth(): AuthState {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const configured = authConfigured();
+  const required = authRequired();
+  const configured = required && authConfigured();
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [me, setMe] = useState<{ uid: string; data: Me | null; error: string | null } | null>(null);
   const [tick, setTick] = useState(0);
@@ -48,7 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [configured]);
 
-  const uid = session?.user.id ?? null;
+  const uid = required ? (session?.user.id ?? null) : "local";
   useEffect(() => {
     if (!uid) return;
     let alive = true;
@@ -72,24 +75,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     writeLocal(WORKSPACE_KEY, null);
-    await supabase().auth.signOut();
-  }, []);
+    if (required) await supabase().auth.signOut();
+  }, [required]);
   const reloadMe = useCallback(() => setTick((t) => t + 1), []);
   const setWorkspace = useCallback((id: string) => writeLocal(WORKSPACE_KEY, id), []);
 
-  const status: Status = !configured
-    ? "not-configured"
-    : session === undefined
+  const status: Status = !required
+    ? current
+      ? "signed-in"
+      : "loading"
+    : !configured
+      ? "not-configured"
+      : session === undefined
       ? "loading"
-      : session === null
-        ? "signed-out"
-        : current
-          ? "signed-in"
-          : "loading";
+        : session === null
+          ? "signed-out"
+          : current
+            ? "signed-in"
+            : "loading";
 
   const value = useMemo<AuthState>(
     () => ({
       status,
+      required,
       session: session ?? null,
       me: current?.data ?? null,
       meError: current?.error ?? null,
@@ -98,7 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       reloadMe,
     }),
-    [status, session, current, workspace, setWorkspace, signOut, reloadMe],
+    [status, required, session, current, workspace, setWorkspace, signOut, reloadMe],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -168,3 +168,13 @@ invitations, team page, audit log, approvals recorded against the signed-in user
 settings. A test fails if any route is added without a role check. P1b (next): workspace id on
 every data table, per-workspace brand config in the database, and more than one workspace.
 Until then only one workspace may exist, so no customer can see another's data.
+
+## 2026-11-24: Sign-in made optional (off by default)
+
+Asked to remove sign-in for local use. Rather than deleting P1a, sign-in is now a switch:
+`AUTH_REQUIRED` in .env, read by both the API and the dashboard. Off (the default): no login,
+every request runs as one local owner, the Team page explains how to turn it on, and approvals
+are recorded as "local user". On: everything from P1a applies unchanged. Turn it on for any
+deployment other people can reach. The database lockdown from migration 008 stays in force
+either way. The dashboard also moved from port 3000 to 3100, because another app the user had
+installed in Chrome on localhost:3000 was taking over its window.

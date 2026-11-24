@@ -40,6 +40,28 @@ function RoleSelect({ value, onChange, disabled, label }: {
 }
 
 export default function TeamPage() {
+  const { required } = useAuth();
+  if (!required)
+    return (
+      <Section
+        title="Team"
+        lede="Sign-in is turned off, so there are no team accounts. Everyone who opens the app can do everything."
+        help={{
+          id: "team-off",
+          steps: [
+            { icon: ShieldCheck, title: "Turn sign-in on", text: "Set AUTH_REQUIRED=true in .env and restart the app." },
+            { icon: MailPlus, title: "Invite people", text: "Owners invite colleagues by email and pick a role." },
+            { icon: UserPlus, title: "They sign in", text: "Each person gets their own account, so approvals show who made them." },
+          ],
+        }}
+      >
+        <Empty title="No team accounts while sign-in is off">To give people their own accounts and roles, set AUTH_REQUIRED=true in .env and restart the app.</Empty>
+      </Section>
+    );
+  return <TeamManager />;
+}
+
+function TeamManager() {
   const { me, workspace } = useAuth();
   const { data, error, loading, reload } = useApi<Members>("/workspace/members");
   const owner = workspace?.role === "owner";

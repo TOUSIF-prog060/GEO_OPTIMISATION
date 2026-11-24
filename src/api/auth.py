@@ -7,6 +7,10 @@
 2. `workspace_role` finds the workspace (header `X-Workspace-Id`, or the person's only one)
    and their role in it.
 3. `viewer`, `editor` and `owner` turn that into a yes or no for a route.
+
+Sign-in is optional. With AUTH_REQUIRED unset or false (the default, for local use and
+demos) every request runs as one local owner and none of the checks above apply. Set
+AUTH_REQUIRED=true for any deployment other people can reach.
 """
 
 from __future__ import annotations
@@ -115,11 +119,19 @@ def verify_token(token: str, settings: Settings, client: httpx.Client | None = N
 _Cfg = Depends(settings_dep)
 _DB = Depends(db)
 
+# Who requests run as when sign-in is off. The all-zero id is a valid uuid, so audit rows
+# still record "the local user" rather than failing.
+LOCAL_USER = Principal(
+    user_id="00000000-0000-0000-0000-000000000000", email="local user", email_verified=True
+)
+
 
 def current_principal(
     authorization: str | None = Header(None),
     settings: Settings = _Cfg,
 ) -> Principal:
+    if not settings.auth_required:
+        return LOCAL_USER
     return verify_token(_bearer(authorization), settings)
 
 
@@ -130,8 +142,11 @@ def workspace_role(
     who: Principal = _Who,
     conn: psycopg.Connection = _DB,
     x_workspace_id: str | None = Header(None),
+    settings: Settings = _Cfg,
 ) -> Access:
     """The workspace for this request and the person's role in it."""
+    if not settings.auth_required:
+        return Access(principal=who, workspace_id=None, role="owner")
     if x_workspace_id:
         try:
             x_workspace_id = str(UUID(x_workspace_id))

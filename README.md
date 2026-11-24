@@ -96,19 +96,23 @@ pip install -e ".[dev]"
 
 # 3. Secrets
 copy .env.example .env          # macOS/Linux: cp .env.example .env
-#   then fill in SUPABASE_DB_URL, the engine keys, and NEXT_PUBLIC_SUPABASE_URL /
-#   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (sign-in)
+#   then fill in SUPABASE_DB_URL and the engine keys.
+#   Sign-in is OFF by default: no login, everyone is the local owner.
 
-# 4. Database and first workspace
+# 4. Database
 python -m src.db                # applies db/migrations/*.sql
+
+# 4b. Optional: turn sign-in on (do this for any deployment other people can reach)
+#   In .env set AUTH_REQUIRED=true plus NEXT_PUBLIC_SUPABASE_URL and
+#   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, then:
 python scripts/bootstrap_workspace.py --owner you@company.com
-#   then open the dashboard, "Create account" with that email, and confirm it.
+#   open the dashboard, "Create account" with that email, and confirm it.
 #   Invite teammates from the Team page (viewer, editor or owner).
 
 # 5. Dashboard (needs Node.js 20+)
 cd web && npm install && cd ..
 powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
-#   API on http://localhost:8000 (docs at /docs), dashboard on http://localhost:3000
+#   API on http://localhost:8000 (docs at /docs), dashboard on http://localhost:3100
 #   or by hand: uvicorn src.api.main:app --port 8000   and   cd web && npm run dev
 ```
 

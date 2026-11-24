@@ -1,4 +1,4 @@
-# Start the API (port 8000) and the Next.js dashboard (port 3000) in two windows.
+# Start the API (port 8000) and the Next.js dashboard (port 3100) in two windows.
 # Usage, from the project root:  powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -17,4 +17,4 @@ if (-not (Test-Path (Join-Path $web "node_modules"))) {
 Start-Process powershell -WorkingDirectory $web -ArgumentList @("-NoExit", "-Command", "npm run dev")
 
 Write-Host "API:       http://localhost:8000/docs"
-Write-Host "Dashboard: http://localhost:3000"
+Write-Host "Dashboard: http://localhost:3100"

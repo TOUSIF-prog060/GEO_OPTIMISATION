@@ -36,6 +36,7 @@ export const STEPS = [
 
 function Nav({ onNavigate }: { onNavigate?: () => void }) {
   const path = usePathname();
+  const { required } = useAuth();
   const { data: status } = useApi<Status>("/status");
   const engines = status?.providers ?? [];
   const live = engines.filter((p) => p.has_key);
@@ -102,6 +103,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
         </ol>
       </div>
 
+      {required && (
       <Link href="/team" onClick={onNavigate} className={item(path.startsWith("/team"))} data-tour="nav-team">
         <span className={icon(path.startsWith("/team"))}>
           <Users className="size-4" />
@@ -111,6 +113,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
           <span className="block text-xs text-muted-foreground">Who can see and change things</span>
         </span>
       </Link>
+      )}
 
       <div className="mt-auto flex flex-col gap-4 px-1 pb-2">
         <Button
@@ -170,8 +173,8 @@ export const ROLE_NOTE = {
 } as const;
 
 function WorkspaceBlock() {
-  const { me, workspace, setWorkspace } = useAuth();
-  if (!workspace) return null;
+  const { me, workspace, setWorkspace, required } = useAuth();
+  if (!workspace || !required) return null;
   const many = (me?.workspaces.length ?? 0) > 1;
   return (
     <div className="mx-1 rounded-lg border bg-card px-3 py-2.5 text-xs">
@@ -200,8 +203,8 @@ function WorkspaceBlock() {
 }
 
 function Account() {
-  const { me, signOut } = useAuth();
-  if (!me) return null;
+  const { me, signOut, required } = useAuth();
+  if (!me || !required) return null;
   return (
     <div className="flex items-center gap-2 border-t px-2 pt-3 text-xs">
       <span className="min-w-0 flex-1 truncate text-muted-foreground" title={me.user.email}>
@@ -229,10 +232,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const out = auth.status === "signed-out" || auth.status === "not-configured";
 
   useEffect(() => {
-    if (!bare && out) router.replace(`/sign-in?next=${encodeURIComponent(path)}`);
-  }, [bare, out, path, router]);
+    if (bare && !auth.required) router.replace("/");
+    else if (!bare && out) router.replace(`/sign-in?next=${encodeURIComponent(path)}`);
+  }, [bare, out, path, router, auth.required]);
 
-  if (bare) return <>{children}</>;
+  if (bare && auth.required) return <>{children}</>;
   if (auth.status !== "signed-in") return <Centered><Loader2 className="size-5 animate-spin text-muted-foreground" /></Centered>;
   if (auth.meError)
     return (

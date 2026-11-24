@@ -6,6 +6,11 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 // our API, which checks the session token on every request.
 let client: SupabaseClient | null = null;
 
+/** False (the default) means no sign-in at all: everyone is the local owner. */
+export function authRequired(): boolean {
+  return process.env.NEXT_PUBLIC_AUTH_REQUIRED === "true";
+}
+
 export function authConfigured(): boolean {
   return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
 }
@@ -24,7 +29,7 @@ export function supabase(): SupabaseClient {
 
 /** The current access token (refreshed automatically when close to expiry), or null. */
 export async function accessToken(): Promise<string | null> {
-  if (!authConfigured()) return null;
+  if (!authRequired() || !authConfigured()) return null;
   const { data } = await supabase().auth.getSession();
   return data.session?.access_token ?? null;
 }

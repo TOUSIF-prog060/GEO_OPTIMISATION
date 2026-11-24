@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from src.accounts import Principal, WorkspaceSummary
+from src.accounts import Access, Principal, WorkspaceSummary
 from src.api import auth, main
 from src.api.jobs import JobManager
 from src.config import Settings, load_project_config
@@ -21,7 +21,8 @@ ALICE = Principal(user_id="aaaaaaaa-0000-0000-0000-000000000001", email="alice@x
 
 def settings(**kw) -> Settings:
     base = dict(project=load_project_config(), supabase_url="https://sb.test",
-                supabase_publishable_key="pk", gemini_api_key="g")  # fmt: skip
+                supabase_publishable_key="pk", gemini_api_key="g",
+                auth_required=True)  # fmt: skip
     return Settings(**{**base, **kw})
 
 
@@ -266,3 +267,39 @@ def test_spending_and_approving_routes_need_editor() -> None:
         if {"POST", "PATCH", "DELETE"} & route.methods:
             calls = _dependency_calls(route.dependant)
             assert calls & {auth.require_editor, auth.require_owner}, route.path
+
+
+# ---------------------------------------------------------------- sign-in turned off
+
+
+def test_sign_in_off_runs_everything_as_the_local_owner():
+    off = settings(auth_required=False)
+    who = auth.current_principal(authorization=None, settings=off)
+    assert who == auth.LOCAL_USER
+    access = auth.workspace_role(who=who, conn=None, x_workspace_id="junk", settings=off)
+    assert access.role == "owner" and access.workspace_id is None
+    assert auth.require_editor(access) is access
+
+
+def test_sign_in_off_me_returns_one_local_workspace():
+    main.app.dependency_overrides[main.settings_dep] = lambda: settings(auth_required=False)
+    main.app.dependency_overrides[main.db] = lambda: None
+    try:
+        body = TestClient(main.app).get("/api/me").json()
+    finally:
+        main.app.dependency_overrides.clear()
+    assert body["auth_required"] is False
+    assert [w["role"] for w in body["workspaces"]] == ["owner"]
+
+
+def test_sign_in_off_team_routes_say_how_to_turn_it_on():
+    with pytest.raises(HTTPException) as exc:
+        main._ws(Access(principal=auth.LOCAL_USER, workspace_id=None, role="owner"))
+    assert exc.value.status_code == 404 and "AUTH_REQUIRED" in exc.value.detail
+
+
+def test_auth_required_flag_parsing():
+    from src.config import _flag
+
+    assert _flag("true") and _flag(" ON ") and _flag("1")
+    assert not _flag(None) and not _flag("") and not _flag("false")

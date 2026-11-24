@@ -77,35 +77,53 @@ SIGNED_IN_ROUTES = {"/api/me"}  # signed in, no workspace needed yet
 # ---------------------------------------------------------------- accounts
 
 
+LOCAL_WORKSPACE = "local"
+
+
 @app.get("/api/me")
-def me(who: Principal = SignedIn, conn: psycopg.Connection = Conn) -> dict:
-    """Who is signed in and which workspaces they can open. Accepts pending invitations."""
+def me(who: Principal = SignedIn, conn: psycopg.Connection = Conn,
+       settings: Settings = Cfg) -> dict:  # fmt: skip
+    """Who is signed in and which workspaces they can open. Accepts pending invitations.
+    With sign-in off: the local owner and one workspace standing for this project."""
+    if not settings.auth_required:
+        target = settings.project.target.name
+        local = {"workspace_id": LOCAL_WORKSPACE, "name": target, "slug": LOCAL_WORKSPACE,
+                 "org_name": target, "role": "owner"}  # fmt: skip
+        return {"user": who.model_dump(), "workspaces": [local], "accepted_invitations": 0,
+                "auth_required": False}  # fmt: skip
     accepted = accounts.accept_invitations(conn, who)
+    mine = accounts.list_workspaces_for(conn, who.user_id)
     return {
         "user": who.model_dump(),
-        "workspaces": [w.model_dump() for w in accounts.list_workspaces_for(conn, who.user_id)],
+        "workspaces": [w.model_dump() for w in mine],
         "accepted_invitations": accepted,
+        "auth_required": True,
     }
+
+
+def _ws(access: Access) -> str:
+    """The workspace id, for routes that only exist when sign-in is on."""
+    if access.workspace_id is None:
+        raise HTTPException(404, "Team settings need sign-in turned on (AUTH_REQUIRED=true).")
+    return access.workspace_id
 
 
 @app.get("/api/workspace/members")
 def members(access: Access = Viewer, conn: psycopg.Connection = Conn) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "members": [m.model_dump() for m in accounts.list_members(conn, access.workspace_id)],
+        "members": [m.model_dump() for m in accounts.list_members(conn, _ws(access))],
         "invitations": [],
         "your_role": access.role,
     }
     if access.can("owner"):
-        out["invitations"] = [
-            i.model_dump() for i in accounts.list_invitations(conn, access.workspace_id)
-        ]
+        out["invitations"] = [i.model_dump() for i in accounts.list_invitations(conn, _ws(access))]
     return out
 
 
 @app.post("/api/workspace/invitations")
 def invite(body: InviteInput, access: Access = Owner, conn: psycopg.Connection = Conn) -> dict:
     try:
-        accounts.invite(conn, access.workspace_id, access.principal, body.email, body.role)
+        accounts.invite(conn, _ws(access), access.principal, body.email, body.role)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"invited": body.email, "role": body.role}
@@ -114,7 +132,7 @@ def invite(body: InviteInput, access: Access = Owner, conn: psycopg.Connection =
 @app.delete("/api/workspace/invitations/{email}")
 def cancel_invite(email: str, access: Access = Owner, conn: psycopg.Connection = Conn) -> dict:
     try:
-        gone = accounts.cancel_invitation(conn, access.workspace_id, access.principal, email)
+        gone = accounts.cancel_invitation(conn, _ws(access), access.principal, email)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not gone:
@@ -130,9 +148,7 @@ class RoleBody(BaseModel):
 def set_role(user_id: UUID, body: RoleBody, access: Access = Owner,
              conn: psycopg.Connection = Conn) -> dict:  # fmt: skip
     try:
-        ok = accounts.change_role(
-            conn, access.workspace_id, access.principal, str(user_id), body.role
-        )
+        ok = accounts.change_role(conn, _ws(access), access.principal, str(user_id), body.role)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not ok:
@@ -143,7 +159,7 @@ def set_role(user_id: UUID, body: RoleBody, access: Access = Owner,
 @app.delete("/api/workspace/members/{user_id}")
 def remove(user_id: UUID, access: Access = Owner, conn: psycopg.Connection = Conn) -> dict:
     try:
-        ok = accounts.remove_member(conn, access.workspace_id, access.principal, str(user_id))
+        ok = accounts.remove_member(conn, _ws(access), access.principal, str(user_id))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not ok:
@@ -153,7 +169,7 @@ def remove(user_id: UUID, access: Access = Owner, conn: psycopg.Connection = Con
 
 @app.get("/api/workspace/audit")
 def audit(limit: int = 100, access: Access = Owner, conn: psycopg.Connection = Conn) -> list:
-    return accounts.list_audit(conn, access.workspace_id, max(1, min(limit, 500)))
+    return accounts.list_audit(conn, _ws(access), max(1, min(limit, 500)))
 
 
 # ---------------------------------------------------------------- status & overview

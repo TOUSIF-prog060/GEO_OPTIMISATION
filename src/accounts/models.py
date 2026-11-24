@@ -44,10 +44,11 @@ class WorkspaceSummary(BaseModel):
 
 
 class Access(BaseModel):
-    """The result of an access check: this person, in this workspace, with this role."""
+    """The result of an access check: this person, in this workspace, with this role.
+    `workspace_id` is None when sign-in is off (one local owner, no workspaces)."""
 
     principal: Principal
-    workspace_id: str
+    workspace_id: str | None
     role: Role
 
     def can(self, needed: Role) -> bool:

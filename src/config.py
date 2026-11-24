@@ -77,8 +77,11 @@ class Settings(BaseModel):
     supabase_url: str | None = None
     supabase_publishable_key: str | None = None
     # Browser origins allowed to call the API (comma-separated in CORS_ORIGINS).
-    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    cors_origins: list[str] = ["http://localhost:3100", "http://127.0.0.1:3100"]
     app_env: str = "development"
+    # Off: no sign-in, everyone is the local owner (local use, demos). Turn on for any
+    # deployment other people can reach.
+    auth_required: bool = False
     project: ProjectConfig
 
     def require(self, field: str) -> str:
@@ -95,9 +98,13 @@ def load_project_config(path: Path | str = DEFAULT_CONFIG_PATH) -> ProjectConfig
     return ProjectConfig.model_validate(data)
 
 
+def _flag(raw: str | None) -> bool:
+    return (raw or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _origins(raw: str | None) -> list[str]:
     if not raw:
-        return ["http://localhost:3000", "http://127.0.0.1:3000"]
+        return ["http://localhost:3100", "http://127.0.0.1:3100"]
     return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
 
 
@@ -117,5 +124,6 @@ def get_settings(config_path: str = str(DEFAULT_CONFIG_PATH)) -> Settings:
         ),
         cors_origins=_origins(os.getenv("CORS_ORIGINS")),
         app_env=os.getenv("APP_ENV", "development"),
+        auth_required=_flag(os.getenv("AUTH_REQUIRED")),
         project=load_project_config(config_path),
     )
