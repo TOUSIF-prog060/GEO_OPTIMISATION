@@ -171,3 +171,35 @@ def test_isolation_in_the_real_database() -> None:
     finally:
         conn.rollback()
         conn.close()
+
+
+@pytest.mark.skipif(os.getenv("RUN_DB_TESTS") != "1", reason="set RUN_DB_TESTS=1 (uses the DB)")
+def test_dashboard_read_queries_run_in_a_workspace() -> None:
+    """Every read the dashboard makes, run for real inside the oldest workspace. Unit tests
+    mock the database, so SQL that Postgres rejects (e.g. after a key change) shows up here."""
+    from src import reporting
+    from src.api import queries
+    from src.diagnostics.repository import load_source_share, load_visibility
+    from src.experimentation.repository import list_experiments
+    from src.opportunities.repository import list_opportunities
+
+    with db.get_conn() as plain:
+        ws = tenancy.resolve_workspace(plain)
+    with tenancy.use_workspace(ws), db.get_conn() as conn:
+        runs = queries.list_runs_full(conn)
+        queries.list_custom_questions(conn)
+        history = reporting.visibility_history(conn)
+        reporting.pipeline_counts(conn)
+        reporting.kpi_deltas(history)
+        reporting.category_matrix(conn)
+        reporting.top_opportunities(conn, 6)
+        reporting.ops_stats(conn)
+        list_opportunities(conn, None)
+        list_experiments(conn)
+        tenancy.project_for(conn, load_project_config())
+        if runs:
+            run_id = str(runs[0]["run_id"])
+            queries.run_detail(conn, run_id)
+            queries.list_responses(conn, run_id, 5)
+            load_visibility(conn, run_id)
+            load_source_share(conn, run_id)

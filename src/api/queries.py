@@ -108,9 +108,9 @@ def list_custom_questions(conn: psycopg.Connection, limit: int = 50) -> list[dic
             """
             SELECT p.prompt_id, p.text, p.category, p.created_at,
                    count(DISTINCT b.run_id) AS n_runs, max(b.created_at) AS last_asked
-            FROM prompts p LEFT JOIN bronze_responses b USING (prompt_id)
+            FROM prompts p LEFT JOIN bronze_responses b USING (workspace_id, prompt_id)
             WHERE p.panel_version = 'custom'
-            GROUP BY p.prompt_id ORDER BY max(b.created_at) DESC NULLS LAST LIMIT %s
+            GROUP BY p.workspace_id, p.prompt_id ORDER BY max(b.created_at) DESC NULLS LAST LIMIT %s
             """,
             (limit,),
         )
