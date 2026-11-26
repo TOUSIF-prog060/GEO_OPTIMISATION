@@ -1,5 +1,12 @@
 """Log a training run to MLflow (local, under mlruns/): parameters, per-fold metrics, data
-checksum, git commit and artefacts."""
+checksum, git commit and artefacts.
+
+Runs are named by role. The **champion** is the run the dashboard uses: the newest run on the
+main data set (use_in_model). Every other run is a **competitor**. After each new run the names
+and the `role` tag are refreshed, so the previous champion becomes a competitor.
+
+    python -m src.modelling.tracking      # relabel existing runs
+"""
 
 from __future__ import annotations
 
@@ -14,6 +21,60 @@ log = logging.getLogger(__name__)
 
 EXPERIMENT = "visibility_models"
 MLRUNS = ROOT_DIR / "mlruns"
+MAIN_SET = "use_in_model"  # the data set the dashboard's models come from
+
+SHORT_MODEL = {
+    "Baseline (rate per engine x question type)": "Baseline",
+    "M1 logistic regression (L2)": "M1 logistic",
+    "M2 random forest": "M2 random forest",
+    "M2 gradient boosting (check)": "M2 gradient boosting",
+}
+SET_LABEL = {"use_in_model": "main data", "use_strict": "strict data"}
+
+
+def run_label(role: str, chosen: str | None, analysis_set: str | None, sha: str | None,
+              started_ms: int) -> str:  # fmt: skip
+    """e.g. "Champion · M1 logistic · main data · 25 Nov 00:19 · data 8d056e8b"."""
+    from datetime import datetime
+
+    when = datetime.fromtimestamp(started_ms / 1000).strftime("%d %b %H:%M")
+    model = SHORT_MODEL.get(chosen or "", chosen or "model unknown")
+    data = SET_LABEL.get(analysis_set or "", analysis_set or "data set unknown")
+    parts = [role.capitalize(), model, data, when]
+    if sha:
+        parts.append(f"data {sha[:8]}")
+    return " · ".join(parts)
+
+
+def _tracking(root: Path):
+    import mlflow
+
+    root.mkdir(parents=True, exist_ok=True)
+    mlflow.set_tracking_uri("sqlite:///" + (root / "mlflow.db").as_posix())
+    return mlflow
+
+
+def relabel_runs(root: Path = MLRUNS) -> dict[str, str]:
+    """Name every run Champion or Competitor and set its `role` tag. Returns run_id -> name."""
+    mlflow = _tracking(root)
+    exp = mlflow.get_experiment_by_name(EXPERIMENT)
+    if exp is None:
+        return {}
+    client = mlflow.MlflowClient()
+    runs = client.search_runs([exp.experiment_id], order_by=["attributes.start_time DESC"])
+    champion = next((r.info.run_id for r in runs
+                     if r.data.tags.get("analysis_set") == MAIN_SET), None)  # fmt: skip
+    names: dict[str, str] = {}
+    for r in runs:
+        role = "champion" if r.info.run_id == champion else "competitor"
+        t = r.data.tags
+        name = run_label(role, t.get("chosen_model"), t.get("analysis_set"),
+                         t.get("data_sha256"), r.info.start_time)  # fmt: skip
+        client.set_tag(r.info.run_id, "role", role)
+        client.set_tag(r.info.run_id, "mlflow.runName", name)
+        names[r.info.run_id] = name
+    log.info("Relabelled %d runs; champion %s", len(names), champion)
+    return names
 
 
 def git_commit() -> str:
@@ -33,10 +94,7 @@ def _key(name: str) -> str:
 
 
 def log_run(o: TrainOutput, inp: TrainInput, out_dir: Path, root: Path = MLRUNS) -> str:
-    import mlflow
-
-    root.mkdir(parents=True, exist_ok=True)
-    mlflow.set_tracking_uri("sqlite:///" + (root / "mlflow.db").as_posix())
+    mlflow = _tracking(root)
     if mlflow.get_experiment_by_name(EXPERIMENT) is None:
         mlflow.create_experiment(EXPERIMENT, artifact_location=(root / "artifacts").as_uri())
     mlflow.set_experiment(EXPERIMENT)
@@ -77,4 +135,12 @@ def log_run(o: TrainOutput, inp: TrainInput, out_dir: Path, root: Path = MLRUNS)
                 mlflow.log_metric(f"{k}.pr_auc_mean", s.pr_auc_mean)
             mlflow.log_metric(f"{k}.brier_mean", s.brier_mean)
         mlflow.log_artifacts(str(out_dir))
-        return run.info.run_id
+        run_id = run.info.run_id
+    relabel_runs(root)  # this run may now be the champion
+    return run_id
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    for rid, name in relabel_runs().items():
+        print(f"{rid[:8]}  {name}")

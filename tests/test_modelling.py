@@ -226,6 +226,22 @@ def test_mlflow_logging(workbook, tmp_path):
     run = mlflow.get_run(run_id)
     assert run.data.tags["data_sha256"] == out.dataset.sha256
     assert "m1_logistic.pr_auc_mean" in run.data.metrics
+    assert run.data.tags["role"] == "champion"  # newest main-data run is the one in use
+    assert run.info.run_name.startswith("Champion · ")
+
+    # A newer main-data run takes over; the old champion becomes a competitor.
+    second = log_run(out, inp, tmp_path / "out", root=tmp_path / "mlruns")
+    assert mlflow.get_run(second).data.tags["role"] == "champion"
+    old = mlflow.get_run(run_id)
+    assert old.data.tags["role"] == "competitor" and old.info.run_name.startswith("Competitor · ")
+
+
+def test_run_label_is_readable():
+    from src.modelling.tracking import run_label
+
+    name = run_label("champion", "M1 logistic regression (L2)", "use_strict", "8d056e8be9", 0)
+    assert name.startswith("Champion · M1 logistic · strict data · ")
+    assert name.endswith(" · data 8d056e8b")
 
 
 def clean_csv_frame() -> pd.DataFrame:
