@@ -55,27 +55,28 @@
 }
 
 :root {
-  /* porcelain + ink */
-  --background: #f4f5f8;
-  --foreground: #16181d;
+  /* Colour lives in the data: the interface is ink on porcelain, and only brands
+     (and gain / loss) carry colour, so every hue on screen means something. */
+  --background: #eef0f3;
+  --foreground: #15141a;
   --card: #ffffff;
-  --card-foreground: #16181d;
+  --card-foreground: #15141a;
   --popover: #ffffff;
-  --popover-foreground: #16181d;
-  --primary: #7a2e66;
+  --popover-foreground: #15141a;
+  --primary: #1d1b22;
   --primary-foreground: #ffffff;
-  --secondary: #eceef3;
-  --secondary-foreground: #16181d;
-  --muted: #eceef3;
-  --muted-foreground: #5f6472;
-  --accent: #f3e8f0;
-  --accent-foreground: #5c1f4c;
+  --secondary: #e4e7ec;
+  --secondary-foreground: #15141a;
+  --muted: #e9ecf0;
+  --muted-foreground: #5b606d;
+  --accent: #e4e7ec;
+  --accent-foreground: #15141a;
   --destructive: #c24a1c;
-  --border: #e1e4ea;
-  --input: #d7dbe3;
-  --ring: #7a2e66;
+  --border: #dde1e7;
+  --input: #cfd4dc;
+  --ring: #3d3a47;
   --radius: 0.5rem;
-  /* brand swatches */
+  /* brand swatches: the only hues in the interface */
   --brand-sephora: #7a2e66;
   --brand-nykaa: #e0607e;
   --brand-tira: #2a8c86;
@@ -86,35 +87,36 @@
   --chart-3: #2a8c86;
   --chart-4: #d9a441;
   --chart-5: #5f6472;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #16181d;
-  --sidebar-primary: #7a2e66;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f3e8f0;
-  --sidebar-accent-foreground: #5c1f4c;
-  --sidebar-border: #e1e4ea;
-  --sidebar-ring: #7a2e66;
+  /* the rail: a dark instrument panel beside a light page */
+  --sidebar: #15141a;
+  --sidebar-foreground: #ecebf1;
+  --sidebar-primary: #ecebf1;
+  --sidebar-primary-foreground: #15141a;
+  --sidebar-accent: #25232c;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #2a2832;
+  --sidebar-ring: #8e8a9c;
 }
 
 .dark {
-  --background: #121318;
-  --foreground: #eceef3;
-  --card: #1a1c23;
-  --card-foreground: #eceef3;
-  --popover: #1a1c23;
-  --popover-foreground: #eceef3;
-  --primary: #c97bb4;
-  --primary-foreground: #1a0f17;
-  --secondary: #24262f;
-  --secondary-foreground: #eceef3;
-  --muted: #24262f;
-  --muted-foreground: #9aa0ad;
-  --accent: #2e1f2b;
-  --accent-foreground: #f0d5e8;
+  --background: #0f0f13;
+  --foreground: #ecebf1;
+  --card: #18171d;
+  --card-foreground: #ecebf1;
+  --popover: #1d1c23;
+  --popover-foreground: #ecebf1;
+  --primary: #ecebf1;
+  --primary-foreground: #15141a;
+  --secondary: #24232b;
+  --secondary-foreground: #ecebf1;
+  --muted: #212028;
+  --muted-foreground: #9b9aa8;
+  --accent: #26252e;
+  --accent-foreground: #ffffff;
   --destructive: #e87a4f;
-  --border: #2b2e38;
-  --input: #343845;
-  --ring: #c97bb4;
+  --border: #2a2932;
+  --input: #34333d;
+  --ring: #a9a6b8;
   --brand-sephora: #c97bb4;
   --brand-nykaa: #f08aa2;
   --brand-tira: #4fb8b0;
@@ -125,14 +127,41 @@
   --chart-3: #4fb8b0;
   --chart-4: #e3b85e;
   --chart-5: #9aa0ad;
-  --sidebar: #16171d;
-  --sidebar-foreground: #eceef3;
-  --sidebar-primary: #c97bb4;
-  --sidebar-primary-foreground: #1a0f17;
-  --sidebar-accent: #2e1f2b;
-  --sidebar-accent-foreground: #f0d5e8;
-  --sidebar-border: #2b2e38;
-  --sidebar-ring: #c97bb4;
+  --sidebar: #0a0a0d;
+  --sidebar-foreground: #ecebf1;
+  --sidebar-primary: #ecebf1;
+  --sidebar-primary-foreground: #15141a;
+  --sidebar-accent: #1f1e26;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #24232b;
+  --sidebar-ring: #8e8a9c;
+}
+
+/* Inside the rail every token is re-pointed at the dark palette, so shared components
+   (buttons, selects, the theme toggle) need no rail-specific styling. */
+.rail {
+  --background: var(--sidebar);
+  --foreground: var(--sidebar-foreground);
+  --card: #1d1c23;
+  --card-foreground: var(--sidebar-foreground);
+  --popover: #1d1c23;
+  --popover-foreground: var(--sidebar-foreground);
+  --primary: var(--sidebar-primary);
+  --primary-foreground: var(--sidebar-primary-foreground);
+  --muted: var(--sidebar-accent);
+  --muted-foreground: #a2a0ae;
+  --accent: var(--sidebar-accent);
+  --accent-foreground: var(--sidebar-accent-foreground);
+  --border: var(--sidebar-border);
+  --input: #3a3843;
+  --ring: var(--sidebar-ring);
+  /* brand swatches read better a step lighter on the dark rail */
+  --brand-sephora: #c97bb4;
+  --brand-nykaa: #f08aa2;
+  --brand-tira: #4fb8b0;
+  background: var(--sidebar);
+  color: var(--sidebar-foreground);
+  color-scheme: dark;
 }
 
 @layer base {
@@ -208,3 +237,10 @@
   50% { outline-color: color-mix(in oklch, var(--primary) 30%, transparent); outline-offset: 6px; }
 }
 .tour-pulse { outline: 2px solid; animation: tour-pulse 1.6s ease-in-out infinite; }
+
+/* ---- shade card: share of voice as one strip of 100 answers ---- */
+@keyframes shade-in {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+.shade-in { animation: shade-in 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }

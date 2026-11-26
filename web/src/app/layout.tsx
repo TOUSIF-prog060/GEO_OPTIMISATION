@@ -18,7 +18,7 @@ const bricolage = Bricolage_Grotesque({
 
 export const metadata: Metadata = {
   title: "Beyond the Search Bar",
-  description: "How AI answer engines present Sephora India against Nykaa and Tira.",
+  description: "How AI answer engines present your brand against its competitors.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

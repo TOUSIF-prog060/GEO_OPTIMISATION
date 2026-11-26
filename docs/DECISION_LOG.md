@@ -204,3 +204,17 @@ several brands use one deployment without seeing each other's data.
   it. The question panels are shared CSV files. Jobs still run in the API process (P2).
   Offline model training (`src/modelling`) stays a per-brand research pipeline; the dashboard
   shows a workspace only the models trained for its own target brand.
+
+## 2026-11-27: Dashboard redesign: colour lives in the data
+
+Asked to redesign the UI and dashboard. The interface is now ink on porcelain with a dark
+navigation rail, and only brands (plus gain and loss) carry colour, so every hue on screen means
+a brand. The previous plum accent was the same hue family as the Sephora swatch, which made UI
+chrome and data hard to tell apart. Changes: new colour tokens (light and dark); the rail
+re-points the shared tokens so components need no special styling; navigation grouped as
+Overview, the four-step loop and Workspace, with a top bar holding the workspace, the page and
+Ask AI; a new Overview built around a "shade card" (share of voice as one strip, a beauty-swatch
+motif) with measures and deltas, trend over rounds, an engine scorecard, a category heatmap and
+top gaps; and a public landing page at /welcome. Its answer illustration uses placeholder brands
+and no figures, so nothing on it reads as real data. Fonts, page logic and brand colours are
+unchanged; no new packages.

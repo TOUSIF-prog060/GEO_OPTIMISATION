@@ -4,8 +4,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  ChevronsUpDown,
   Compass,
-  House,
+  LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
@@ -25,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useApi } from "@/hooks/use-api";
 import type { Status } from "@/lib/api";
+import { brandColor } from "@/lib/brands";
 import { providerLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -36,147 +38,16 @@ export const STEPS = [
   { href: "/check", tour: "nav-check", icon: ShieldCheck, label: "Check it worked", note: "Re-test and check accuracy" },
 ] as const;
 
-function Nav({ onNavigate }: { onNavigate?: () => void }) {
-  const path = usePathname();
-  const { required } = useAuth();
-  const { data: status } = useApi<Status>("/status");
-  const engines = status?.providers ?? [];
-  const live = engines.filter((p) => p.has_key);
-
-  const item = (active: boolean) =>
-    cn(
-      "group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors",
-      "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-      active ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-muted",
-    );
-  const icon = (active: boolean) =>
-    cn(
-      "grid size-8 shrink-0 place-items-center rounded-lg transition-colors",
-      active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground group-hover:text-primary",
-    );
-
-  return (
-    <nav className="flex h-full flex-col gap-6" aria-label="Main">
-      <Link href="/" onClick={onNavigate} className="block px-3 pt-1">
-        <span className="font-[family-name:var(--font-bricolage)] text-[1.35rem] font-semibold leading-none tracking-tight">
-          Beyond the
-          <br />
-          Search Bar
-        </span>
-        <span className="mt-2 block text-xs text-muted-foreground">
-          {status ? `${status.project.target} in AI answers` : "AI answer visibility"}
-        </span>
-      </Link>
-
-      <WorkspaceBlock onNavigate={onNavigate} />
-
-      <Link href="/" onClick={onNavigate} className={item(path === "/")} data-tour="nav-home">
-        <span className={icon(path === "/")}>
-          <House className="size-4" />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-medium">Home</span>
-          <span className="block text-xs text-muted-foreground">Summary and your next step</span>
-        </span>
-      </Link>
-
-      <div>
-        <p className="px-3 pb-2 text-xs font-medium text-muted-foreground">Four steps</p>
-        <ol className="relative flex flex-col gap-1">
-          <span aria-hidden className="absolute top-6 bottom-6 left-[1.75rem] w-px bg-border" />
-          {STEPS.map((s, i) => {
-            const active = path.startsWith(s.href);
-            return (
-              <li key={s.href} className="relative">
-                <Link href={s.href} onClick={onNavigate} className={item(active)} data-tour={s.tour}>
-                  <span className={cn(icon(active), "relative bg-sidebar", active && "bg-primary")}>
-                    <s.icon className="size-4" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium">
-                      <span className="num text-muted-foreground">{i + 1}.</span> {s.label}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">{s.note}</span>
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
-
-      <div className="space-y-1">
-        <Link href="/settings" onClick={onNavigate} className={item(path.startsWith("/settings"))} data-tour="nav-settings">
-          <span className={icon(path.startsWith("/settings"))}>
-            <Settings className="size-4" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-sm font-medium">Settings</span>
-            <span className="block text-xs text-muted-foreground">Your brand and competitors</span>
-          </span>
-        </Link>
-        {required && (
-          <Link href="/team" onClick={onNavigate} className={item(path.startsWith("/team"))} data-tour="nav-team">
-            <span className={icon(path.startsWith("/team"))}>
-              <Users className="size-4" />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-sm font-medium">Team</span>
-              <span className="block text-xs text-muted-foreground">Who can see and change things</span>
-            </span>
-          </Link>
-        )}
-      </div>
-
-      <div className="mt-auto flex flex-col gap-4 px-1 pb-2">
-        <Button
-          variant="outline"
-          className="h-9 justify-start"
-          onClick={() => {
-            onNavigate?.();
-            startTour();
-          }}
-          data-tour="tour-button"
-          hint="A one-minute walkthrough of the app. You can stop it at any time."
-        >
-          <Compass /> Show me around
-        </Button>
-
-        <div data-tour="help-legend" className="space-y-1.5 rounded-lg bg-muted/60 px-3 py-2.5 text-xs text-muted-foreground">
-          <p className="flex items-center gap-2">
-            <span className="grid size-4 place-items-center rounded-full border text-[0.6rem] font-semibold">?</span>
-            Click for a plain explanation
-          </p>
-          <p>Hover any button to see what it does.</p>
-        </div>
-
-        {status && (
-          <details className="group px-2 text-xs">
-            <summary className="flex cursor-pointer list-none items-center gap-2 text-muted-foreground hover:text-foreground">
-              <span className={cn("size-2 rounded-full", status.db.ok ? "bg-gain" : "bg-loss")} />
-              {status.db.ok ? "Connected" : "Database offline"} · {live.length} of {engines.length} AI engines
-              <span className="ml-auto group-open:rotate-180">⌄</span>
-            </summary>
-            <ul className="mt-2 space-y-1.5 pl-1">
-              <li className="flex items-center gap-2">
-                <Dot ok={status.db.ok} /> Database {status.db.ok ? "connected" : "offline"}
-              </li>
-              {engines.map((p) => (
-                <li key={p.name} className="flex items-center gap-2">
-                  <Dot ok={p.has_key} />
-                  <span>{providerLabel(p.name)}</span>
-                  <span className="text-muted-foreground">{p.has_key ? "ready" : "no key yet"}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-        <ThemeToggle />
-        <Account />
-      </div>
-    </nav>
-  );
-}
+const PAGE_TITLE: [string, string][] = [
+  ["/ask", "Ask AI"],
+  ["/results", "See results"],
+  ["/fix", "Fix gaps"],
+  ["/check", "Check it worked"],
+  ["/models", "What drives visibility"],
+  ["/settings", "Settings"],
+  ["/team", "Team"],
+  ["/workspaces/new", "New workspace"],
+];
 
 export const ROLE_TEXT = { owner: "Owner", editor: "Editor", viewer: "Viewer" } as const;
 export const ROLE_NOTE = {
@@ -185,38 +56,186 @@ export const ROLE_NOTE = {
   owner: "can also invite people and change their roles.",
 } as const;
 
+const navItem = (active: boolean) =>
+  cn(
+    "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
+    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+    active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+  );
+
+/** A thin bar in the target brand's colour marks the current page: the rail stays ink,
+ *  colour is reserved for the brand being tracked. */
+function ActiveMark({ on, color }: { on: boolean; color: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn("absolute top-1.5 bottom-1.5 -left-3 w-[3px] rounded-r-full transition-opacity", on ? "opacity-100" : "opacity-0")}
+      style={{ background: color }}
+    />
+  );
+}
+
+function Nav({ onNavigate }: { onNavigate?: () => void }) {
+  const path = usePathname();
+  const { required } = useAuth();
+  const { data: status } = useApi<Status>("/status");
+  const engines = status?.providers ?? [];
+  const live = engines.filter((p) => p.has_key);
+  const mark = brandColor(status?.project.target ?? "");
+
+  return (
+    <nav className="flex h-full flex-col gap-7" aria-label="Main">
+      <Link href="/" onClick={onNavigate} className="flex items-center gap-2.5 px-3 pt-1">
+        {/* Mark: three lines of an AI answer. Monochrome, since colour in this app means data. */}
+        <span aria-hidden className="flex h-7 w-7 flex-col justify-center gap-[3px] rounded-[5px] bg-foreground px-[6px]">
+          <span className="h-[3px] w-full rounded-full bg-background" />
+          <span className="h-[3px] w-3/4 rounded-full bg-background/70" />
+          <span className="h-[3px] w-1/2 rounded-full bg-background/45" />
+        </span>
+        <span className="whitespace-nowrap font-[family-name:var(--font-bricolage)] text-[0.98rem] font-semibold leading-tight tracking-tight">
+          Beyond the Search Bar
+        </span>
+      </Link>
+
+      <WorkspaceBlock onNavigate={onNavigate} />
+
+      <div className="space-y-1">
+        <Link href="/" onClick={onNavigate} className={navItem(path === "/")} data-tour="nav-home">
+          <ActiveMark on={path === "/"} color={mark} />
+          <LayoutDashboard className="size-4 shrink-0" />
+          Overview
+        </Link>
+      </div>
+
+      <div>
+        <p className="px-3 pb-2 text-xs text-muted-foreground">The loop</p>
+        <ol className="space-y-1">
+          {STEPS.map((s, i) => {
+            const active = path.startsWith(s.href);
+            return (
+              <li key={s.href}>
+                <Link href={s.href} onClick={onNavigate} className={navItem(active)} data-tour={s.tour} title={s.note}>
+                  <ActiveMark on={active} color={mark} />
+                  <span
+                    className={cn(
+                      "num grid size-5 shrink-0 place-items-center rounded-full border text-[0.68rem]",
+                      active ? "border-foreground bg-foreground text-background" : "border-border",
+                    )}
+                  >
+                    {i + 1}
+                  </span>
+                  {s.label}
+                </Link>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+
+      <div>
+        <p className="px-3 pb-2 text-xs text-muted-foreground">Workspace</p>
+        <div className="space-y-1">
+          <Link href="/settings" onClick={onNavigate} className={navItem(path.startsWith("/settings"))} data-tour="nav-settings">
+            <ActiveMark on={path.startsWith("/settings")} color={mark} />
+            <Settings className="size-4 shrink-0" />
+            Brands and settings
+          </Link>
+          {required && (
+            <Link href="/team" onClick={onNavigate} className={navItem(path.startsWith("/team"))} data-tour="nav-team">
+              <ActiveMark on={path.startsWith("/team")} color={mark} />
+              <Users className="size-4 shrink-0" />
+              Team
+            </Link>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-auto flex flex-col gap-3 pb-1">
+        {status && (
+          <details className="group rounded-md px-3 text-xs">
+            <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-muted-foreground hover:text-foreground">
+              <span className={cn("size-1.5 rounded-full", status.db.ok ? "bg-gain" : "bg-loss")} />
+              {status.db.ok ? "Connected" : "Database offline"}
+              <span className="ml-auto num">
+                {live.length}/{engines.length} engines
+              </span>
+            </summary>
+            <ul className="mt-2 space-y-1.5 pb-1">
+              {engines.map((p) => (
+                <li key={p.name} className="flex items-center gap-2">
+                  <Dot ok={p.has_key} />
+                  <span>{providerLabel(p.name)}</span>
+                  <span className="ml-auto text-muted-foreground">{p.has_key ? "ready" : "no key"}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <div data-tour="help-legend" className="px-3 text-xs leading-relaxed text-muted-foreground">
+          <span className="mr-1 inline-grid size-4 place-items-center rounded-full border text-[0.6rem]">?</span>
+          marks a plain explanation. Hover any button to see what it does.
+        </div>
+        <div className="flex items-center gap-2 px-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            onClick={() => {
+              onNavigate?.();
+              startTour();
+            }}
+            data-tour="tour-button"
+            hint="A one-minute walkthrough of the app. You can stop it at any time."
+          >
+            <Compass /> Tour
+          </Button>
+          <div className="ml-auto">
+            <ThemeToggle />
+          </div>
+        </div>
+        <Account />
+      </div>
+    </nav>
+  );
+}
+
 function WorkspaceBlock({ onNavigate }: { onNavigate?: () => void }) {
   const { me, workspace, setWorkspace, required } = useAuth();
   if (!workspace) return null;
   const many = (me?.workspaces.length ?? 0) > 1;
   return (
-    <div className="mx-1 rounded-lg border bg-card px-3 py-2.5 text-xs">
-      <p className="text-muted-foreground">Workspace</p>
-      {many ? (
-        <select
-          aria-label="Switch workspace"
-          className="mt-0.5 w-full bg-transparent text-sm font-medium"
-          value={workspace.workspace_id}
-          onChange={(e) => setWorkspace(e.target.value)}
-        >
-          {me!.workspaces.map((w) => (
-            <option key={w.workspace_id} value={w.workspace_id}>
-              {w.name}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <p className="mt-0.5 truncate text-sm font-medium">{workspace.name}</p>
-      )}
+    <div className="rounded-md border bg-card px-3 py-2.5">
+      <div className="relative flex items-center gap-2">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[0.7rem] text-muted-foreground">Workspace</span>
+          {many ? (
+            <select
+              aria-label="Switch workspace"
+              className="w-full cursor-pointer appearance-none truncate bg-transparent pr-5 text-sm font-medium focus-visible:outline-none"
+              value={workspace.workspace_id}
+              onChange={(e) => setWorkspace(e.target.value)}
+            >
+              {me!.workspaces.map((w) => (
+                <option key={w.workspace_id} value={w.workspace_id} className="bg-popover text-popover-foreground">
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="block truncate text-sm font-medium">{workspace.name}</span>
+          )}
+        </span>
+        {many && <ChevronsUpDown aria-hidden className="pointer-events-none absolute right-0 bottom-0.5 size-3.5 text-muted-foreground" />}
+      </div>
       {required && (
-        <p className="mt-1 text-muted-foreground">
-          <span className="font-medium text-foreground">{ROLE_TEXT[workspace.role]}</span>: {ROLE_NOTE[workspace.role]}
+        <p className="mt-1.5 text-[0.7rem] leading-snug text-muted-foreground">
+          <span className="text-foreground">{ROLE_TEXT[workspace.role]}</span>: {ROLE_NOTE[workspace.role]}
         </p>
       )}
       <Link
         href="/workspaces/new"
         onClick={onNavigate}
-        className="mt-1.5 inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        className="mt-2 inline-flex items-center gap-1 text-[0.72rem] text-muted-foreground hover:text-foreground"
       >
         <Plus className="size-3" /> New workspace
       </Link>
@@ -243,8 +262,9 @@ function Dot({ ok }: { ok: boolean }) {
   return <span aria-hidden className={cn("size-1.5 rounded-full", ok ? "bg-gain" : "bg-muted-foreground/40")} />;
 }
 
-// Pages shown without the app frame or a sign-in check.
+// Pages shown without the app frame. /welcome is public; /sign-in shows only with sign-in on.
 const BARE = new Set(["/sign-in"]);
+const PUBLIC = new Set(["/welcome"]);
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
@@ -254,10 +274,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const out = auth.status === "signed-out" || auth.status === "not-configured";
 
   useEffect(() => {
+    if (PUBLIC.has(path)) return;
     if (bare && !auth.required) router.replace("/");
     else if (!bare && out) router.replace(`/sign-in?next=${encodeURIComponent(path)}`);
   }, [bare, out, path, router, auth.required]);
 
+  if (PUBLIC.has(path)) return <>{children}</>;
   if (bare && auth.required) return <>{children}</>;
   if (auth.status !== "signed-in") return <Centered><Loader2 className="size-5 animate-spin text-muted-foreground" /></Centered>;
   if (auth.meError)
@@ -279,7 +301,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
           Ask a workspace owner to invite <span className="font-medium text-foreground">{auth.me?.user.email}</span> from
           the Team page. {auth.me?.user.email_verified ? "" : "Confirm your email first: invitations only open for confirmed addresses. "}
-          Then come back and refresh.
+          Or start your own workspace.
         </p>
         <div className="mt-5 flex justify-center gap-2">
           <Button onClick={() => router.push("/workspaces/new")}>Create a workspace</Button>
@@ -299,32 +321,61 @@ function Centered({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** The bar above every page: where you are, and the one action that starts the loop. */
+function TopBar({ onMenu }: { onMenu?: React.ReactNode }) {
+  const path = usePathname();
+  const { workspace } = useAuth();
+  const title = path === "/" ? "Overview" : (PAGE_TITLE.find(([p]) => path.startsWith(p))?.[1] ?? "");
+  return (
+    <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur">
+      <div className="mx-auto flex h-14 w-full max-w-[1240px] items-center gap-3 px-4 sm:px-8">
+        {onMenu}
+        <p className="min-w-0 truncate text-sm">
+          <span className="text-muted-foreground">{workspace?.name}</span>
+          {title && (
+            <>
+              <span className="mx-2 text-muted-foreground/60">/</span>
+              <span className="font-medium">{title}</span>
+            </>
+          )}
+        </p>
+        {!path.startsWith("/ask") && (
+          <div className="ml-auto">
+            <Button asChild size="sm" hint="Send shopping questions to the AI engines.">
+              <Link href="/ask">
+                <MessagesSquare /> Ask AI
+              </Link>
+            </Button>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+}
+
 function Frame({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const menu = (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button variant="ghost" size="icon" className="-ml-2 lg:hidden" aria-label="Open menu">
+          <Menu />
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="left" className="rail w-72 overflow-y-auto border-r-0 px-3 py-6">
+        <SheetTitle className="sr-only">Menu</SheetTitle>
+        <Nav onNavigate={() => setOpen(false)} />
+      </SheetContent>
+    </Sheet>
+  );
   return (
     <div className="flex min-h-dvh">
-      <aside className="sticky top-0 hidden h-dvh w-72 shrink-0 overflow-y-auto border-r bg-sidebar px-3 py-6 lg:block">
+      <aside className="rail sticky top-0 hidden h-dvh w-64 shrink-0 overflow-y-auto px-3 py-6 lg:block">
         <Nav />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b bg-background/90 px-4 py-3 backdrop-blur lg:hidden">
-          <Sheet open={open} onOpenChange={setOpen}>
-            <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Open menu">
-                <Menu />
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="left" className="w-80 overflow-y-auto bg-sidebar px-3 py-6">
-              <SheetTitle className="sr-only">Menu</SheetTitle>
-              <Nav onNavigate={() => setOpen(false)} />
-            </SheetContent>
-          </Sheet>
-          <span className="font-[family-name:var(--font-bricolage)] font-semibold">Beyond the Search Bar</span>
-          <Button variant="ghost" size="icon" className="ml-auto" aria-label="Show me around" onClick={startTour}>
-            <Compass />
-          </Button>
-        </header>
-        <main className="mx-auto w-full max-w-[1180px] flex-1 px-4 py-8 sm:px-8 lg:py-10">{children}</main>
+        <TopBar onMenu={menu} />
+        <main className="mx-auto w-full max-w-[1240px] flex-1 px-4 py-8 sm:px-8 lg:py-10">{children}</main>
       </div>
       <Tour />
     </div>
