@@ -130,6 +130,8 @@ powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
 | Old Streamlit UI (fallback) | `streamlit run app/Home.py` |
 | Dashboard checks | `cd web && npx tsc --noEmit && npm run lint` |
 | Tests | `pytest -q` |
+| Model server image (champion + best competitor) | `python scripts/build_model_image.py` |
+| Run the model server (http://localhost:8080/docs) | `docker run --rm -p 8080:8080 geo-visibility-model:champion` |
 | Tests incl. live database isolation check | `RUN_DB_TESTS=1 pytest -q tests/test_tenancy.py` |
 | Run a script in another workspace | `WORKSPACE=<slug> python scripts/run_diagnostics.py --latest` |
 | Lint & format | `ruff check . && ruff format .` |

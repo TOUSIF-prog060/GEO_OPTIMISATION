@@ -32,3 +32,7 @@ reports/models/
 
 # Modelling snapshots (derived from the team dataset, kept local)
 data/processed/modelling/
+
+# Model files staged into the model-server image (from reports/models)
+deploy/model-server/model/
+reports/share/
