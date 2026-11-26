@@ -101,6 +101,8 @@ copy .env.example .env          # macOS/Linux: cp .env.example .env
 
 # 4. Database
 python -m src.db                # applies db/migrations/*.sql
+#   Creates the first workspace (Sephora India pilot). Add more from the dashboard
+#   (sidebar > New workspace); each keeps its own brands, questions and results.
 
 # 4b. Optional: turn sign-in on (do this for any deployment other people can reach)
 #   In .env set AUTH_REQUIRED=true plus NEXT_PUBLIC_SUPABASE_URL and
@@ -128,6 +130,8 @@ powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
 | Old Streamlit UI (fallback) | `streamlit run app/Home.py` |
 | Dashboard checks | `cd web && npx tsc --noEmit && npm run lint` |
 | Tests | `pytest -q` |
+| Tests incl. live database isolation check | `RUN_DB_TESTS=1 pytest -q tests/test_tenancy.py` |
+| Run a script in another workspace | `WORKSPACE=<slug> python scripts/run_diagnostics.py --latest` |
 | Lint & format | `ruff check . && ruff format .` |
 | Apply migrations | `python -m src.db` |
 | Provider smoke test | `python scripts/smoke_test_providers.py` |

@@ -8,6 +8,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from app._workspace import enter as _enter_workspace  # noqa: E402
 from src.config import get_settings  # noqa: E402
 from src.copilot import DraftInput, draft_content, ingest_knowledge  # noqa: E402
 from src.copilot.knowledge import load_docs  # noqa: E402
@@ -19,6 +20,8 @@ from src.copilot.repository import (  # noqa: E402
     review_variant,
 )
 from src.db import get_conn  # noqa: E402
+
+_enter_workspace()
 from src.opportunities.repository import list_opportunities  # noqa: E402
 
 st.set_page_config(page_title="Copilot", layout="wide")

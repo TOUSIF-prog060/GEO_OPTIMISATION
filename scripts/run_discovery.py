@@ -20,8 +20,9 @@ sys.path.insert(0, str(ROOT))
 from src.config import get_settings  # noqa: E402
 from src.db import get_conn  # noqa: E402
 from src.discovery import DiscoveryInput, plan_discovery, run_discovery  # noqa: E402
-from src.discovery.panel import load_panel, panel_path, sync_brands, sync_prompts  # noqa: E402
+from src.discovery.panel import load_panel, panel_path, sync_prompts  # noqa: E402
 from src.discovery.repository import PostgresRunRepository  # noqa: E402
+from src.tenancy import project_for  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -66,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     with get_conn() as conn:
-        sync_brands(conn, settings.project)
+        settings = settings.model_copy(update={"project": project_for(conn, settings.project)})
         sync_prompts(conn, load_panel(panel_path(args.panel)), args.panel)
         out = run_discovery(
             inp,
@@ -83,4 +84,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from src.tenancy import cli_workspace
+
+    with cli_workspace():  # WORKSPACE=<slug> picks one; default: the oldest
+        sys.exit(main())

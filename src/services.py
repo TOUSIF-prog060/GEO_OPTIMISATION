@@ -25,7 +25,6 @@ from src.discovery.panel import (
     load_db_prompts,
     load_panel,
     panel_path,
-    sync_brands,
     sync_prompts,
 )
 from src.discovery.repository import PostgresRunRepository
@@ -33,6 +32,7 @@ from src.experimentation import CreateExperimentInput, RetestInput, create_exper
 from src.experimentation.repository import PostgresExperimentRepository
 from src.opportunities import OpportunityInput, find_opportunities
 from src.opportunities.repository import PostgresOpportunityRepository
+from src.tenancy import project_for
 
 
 def discover(
@@ -50,7 +50,8 @@ def discover(
     `prompt_ids` of custom questions already stored (re-asks, e.g. experiment re-tests)."""
     settings = settings or get_settings()
     with get_conn() as conn:
-        sync_brands(conn, settings.project)
+        # Brands, market and language come from the current workspace (src/tenancy.py).
+        settings = settings.model_copy(update={"project": project_for(conn, settings.project)})
         if panel_version == CUSTOM_PANEL:
             if custom_prompts is None:
                 if not prompt_ids:

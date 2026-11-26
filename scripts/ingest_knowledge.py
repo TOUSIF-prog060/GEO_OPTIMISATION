@@ -28,4 +28,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from src.tenancy import cli_workspace
+
+    with cli_workspace():  # WORKSPACE=<slug> picks one; default: the oldest
+        sys.exit(main())

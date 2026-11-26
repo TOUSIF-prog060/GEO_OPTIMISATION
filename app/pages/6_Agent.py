@@ -8,10 +8,13 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from app._workspace import enter as _enter_workspace  # noqa: E402
 from src.agent import get_run, postgres_checkpointer, resume_run, start_run  # noqa: E402
 from src.agent.tools import PostgresAgentTools, list_agent_runs  # noqa: E402
 from src.config import get_settings  # noqa: E402
 from src.db import get_conn  # noqa: E402
+
+_enter_workspace()
 from src.diagnostics.repository import list_runs  # noqa: E402
 
 st.set_page_config(page_title="Agent", layout="wide")

@@ -282,3 +282,62 @@ Append-only record of who did what. Written in the same transaction as the actio
 ## Changed meaning
 - `recommendations.reviewed_by`, `content_variants.reviewed_by`, `experiments.created_by`: now
   the signed-in person's email. Rows written before 008 hold typed initials.
+
+# Migration 009 — one database, many workspaces (production plan P1b)
+
+## workspace_id (added to every data table)
+`brands, prompts, domains, products, reference_facts, bronze_runs, bronze_responses,
+silver_citations, silver_brand_mentions, silver_response_chunks, silver_product_mentions,
+silver_accuracy_checks, gold_visibility, gold_source_share, gold_repeatability, gold_accuracy,
+opportunities, recommendations, content_variants, experiments, experiment_results,
+validation_samples, validation_labels, agent_runs`
+
+| Column | Type | Meaning |
+|---|---|---|
+| workspace_id | uuid FK → workspaces, NOT NULL, indexed | Whose data the row is. Defaults to `current_workspace_id()`, so inserts made inside a workspace need not name it. Deleting a workspace deletes its rows. |
+
+All rows that existed before 009 belong to the **Sephora India pilot** workspace (slug
+`sephora-india-pilot`), which the migration creates when no workspace exists.
+
+**Isolation.** Row-level security policy `tenant_isolation` on each table above:
+`workspace_id = current_workspace_id()` for reads and writes, applied to the role
+`app_tenant`. The app connects as `postgres`, then switches to `app_tenant` and sets
+`app.workspace_id` once it knows the request's workspace (`src/tenancy.py`). With no
+workspace set, reads return nothing and writes fail.
+
+## Keys now unique per workspace (were unique across the database)
+| Table | Old key | New key |
+|---|---|---|
+| brands | `name` | `(workspace_id, name)` |
+| prompts | PK `prompt_id`; `(panel_version, text)` | PK `(workspace_id, prompt_id)`; `(workspace_id, panel_version, text)` |
+| domains | PK `domain` | PK `(workspace_id, domain)` |
+| products | PK `product_id` | PK `(workspace_id, product_id)` |
+| reference_facts | PK `fact_id`; `(subject_type, subject, attribute, ref_version)` | PK `(workspace_id, fact_id)`; same plus `workspace_id` first |
+
+Foreign keys to these now include `workspace_id`, so a child row must point at a parent in the
+same workspace: `bronze_responses` and `opportunities` → `prompts`,
+`silver_product_mentions` → `products`, `silver_accuracy_checks` → `reference_facts`.
+
+## workspaces (added columns)
+| Column | Type | Meaning |
+|---|---|---|
+| market | text, default `IN` | Country code the workspace measures (was `market` in the YAML config) |
+| language | text, default `en` | Main language (was `language` in the YAML config) |
+| config_path | text | Now only the seed file the pilot's brands first came from |
+
+The brand set (target and competitors, with aliases) lives in `brands`. Engines, models and
+prices stay platform settings in `configs/beauty_india.yaml`.
+
+## Shared (not workspace data)
+`kb_documents`, `kb_chunks`: GEO guidance documents from `data/knowledge/`, the same for every
+workspace (policy `shared_content`). LangGraph's `checkpoint*` tables are reached only after
+an `agent_runs` ownership check. Accounts tables are read by the access check itself;
+`app_tenant` may read only its own `workspaces` row and read/write its own `audit_log` rows.
+
+## Reports on disk
+PDF reports are written to `reports/runs/<workspace_id>/` and `reports/evals/<workspace_id>/`.
+Reports made before 009 stay in the parent folders and are no longer listed.
+
+# Migration 010 — workspace sessions may read `schema_migrations`
+`app_tenant` gets read access to `schema_migrations` (platform bookkeeping, no workspace data),
+so the dashboard's pipeline counts can show how many migrations are applied.

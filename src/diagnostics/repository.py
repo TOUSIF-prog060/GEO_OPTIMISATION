@@ -348,7 +348,7 @@ def sync_domains(conn: psycopg.Connection, rows: list[DomainCsvRow], ref_version
             """
             INSERT INTO domains (domain, domain_type, brand_id, ref_version)
             VALUES (%s, %s, %s, %s)
-            ON CONFLICT (domain) DO UPDATE
+            ON CONFLICT (workspace_id, domain) DO UPDATE
             SET domain_type = EXCLUDED.domain_type, brand_id = EXCLUDED.brand_id,
                 ref_version = EXCLUDED.ref_version
             """,
@@ -409,7 +409,7 @@ def sync_products(conn: psycopg.Connection, rows: list[ProductCsvRow], ref_versi
             INSERT INTO products (product_id, product_name, maker, aliases, category, source_url,
                                   last_verified_at, ref_version)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (product_id) DO UPDATE
+            ON CONFLICT (workspace_id, product_id) DO UPDATE
             SET product_name = EXCLUDED.product_name, maker = EXCLUDED.maker,
                 aliases = EXCLUDED.aliases, category = EXCLUDED.category,
                 source_url = EXCLUDED.source_url, last_verified_at = EXCLUDED.last_verified_at,
@@ -441,7 +441,7 @@ def sync_facts(conn: psycopg.Connection, rows: list[FactCsvRow], ref_version: st
                                          value_type, tolerance, source_url, last_verified_at,
                                          ref_version)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (fact_id) DO UPDATE
+            ON CONFLICT (workspace_id, fact_id) DO UPDATE
             SET approved_value = EXCLUDED.approved_value, value_type = EXCLUDED.value_type,
                 tolerance = EXCLUDED.tolerance, source_url = EXCLUDED.source_url,
                 last_verified_at = EXCLUDED.last_verified_at, ref_version = EXCLUDED.ref_version
@@ -526,10 +526,18 @@ def sync_reference(conn: psycopg.Connection, version: str = "v1") -> dict[str, i
     )
 
     brand_names = {r[0] for r in conn.execute("SELECT name FROM brands")}
+    domain_rows = load_domains_csv(domains_path(version))
+    ref_brands = {r.brand_name for r in domain_rows if r.brand_name}
+    if not ref_brands <= brand_names:
+        # The reference set is written for one brand set (the pilot's). A workspace tracking
+        # other brands measures mentions without it: unknown domains stay unclassified.
+        logger.warning("Reference set %s skipped: it covers %s, not this workspace's brands",
+                       version, sorted(ref_brands - brand_names))  # fmt: skip
+        return {"domains": 0, "products": 0, "facts": 0}
     products = load_products_csv(products_path(version))
     facts = load_facts_csv(facts_path(version), brand_names, {p.product_id for p in products})
     return {
-        "domains": sync_domains(conn, load_domains_csv(domains_path(version)), version),
+        "domains": sync_domains(conn, domain_rows, version),
         "products": sync_products(conn, products, version),
         "facts": sync_facts(conn, facts, version),
     }

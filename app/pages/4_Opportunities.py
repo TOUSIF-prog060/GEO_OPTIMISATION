@@ -9,8 +9,11 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from app._workspace import enter as _enter_workspace  # noqa: E402
 from src.config import get_settings  # noqa: E402
 from src.db import get_conn  # noqa: E402
+
+_enter_workspace()
 from src.diagnostics.repository import list_runs  # noqa: E402
 from src.opportunities import OpportunityInput, find_opportunities  # noqa: E402
 from src.opportunities.repository import (  # noqa: E402

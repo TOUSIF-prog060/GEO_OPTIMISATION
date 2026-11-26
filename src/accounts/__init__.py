@@ -1,4 +1,4 @@
-"""Accounts engine: workspaces, roles, invitations and the audit log (production plan P1a)."""
+"""Accounts engine: workspaces, roles, invitations and the audit log (production plan P1a, P1b)."""
 
 from src.accounts.models import (
     ROLE_RANK,
@@ -6,6 +6,7 @@ from src.accounts.models import (
     Invitation,
     InviteInput,
     Member,
+    NewWorkspaceInput,
     Principal,
     Role,
     WorkspaceSummary,
@@ -19,6 +20,7 @@ __all__ = [
     "Invitation",
     "InviteInput",
     "Member",
+    "NewWorkspaceInput",
     "Principal",
     "Role",
     "WorkspaceSummary",

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
@@ -18,14 +19,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from src import reporting, services
-from src.accounts import Access, InviteInput, Principal, Role
+from src import reporting, services, tenancy
+from src.accounts import Access, InviteInput, NewWorkspaceInput, Principal, Role
 from src.accounts import repository as accounts
 from src.api import queries
 from src.api.auth import Editor, Owner, SignedIn, Viewer
 from src.api.deps import db, settings_dep
 from src.api.jobs import Job, JobManager, ProgressFn
-from src.config import ROOT_DIR, Settings, get_settings
+from src.config import ROOT_DIR, Brand, Settings, get_settings
 from src.copilot import ingest_knowledge
 from src.copilot.knowledge import load_docs
 from src.copilot.repository import (
@@ -61,7 +62,7 @@ app = FastAPI(title="Beyond the Search Bar API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-Workspace-Id"],
 )
 jobs = JobManager()
@@ -71,26 +72,21 @@ Cfg = Depends(settings_dep)
 
 # Every route needs a role, except these. tests/test_auth.py enforces it.
 PUBLIC_ROUTES = {"/api/health"}
-SIGNED_IN_ROUTES = {"/api/me"}  # signed in, no workspace needed yet
+SIGNED_IN_ROUTES = {"/api/me", "/api/workspaces"}  # signed in, no workspace needed yet
 
 
 # ---------------------------------------------------------------- accounts
-
-
-LOCAL_WORKSPACE = "local"
 
 
 @app.get("/api/me")
 def me(who: Principal = SignedIn, conn: psycopg.Connection = Conn,
        settings: Settings = Cfg) -> dict:  # fmt: skip
     """Who is signed in and which workspaces they can open. Accepts pending invitations.
-    With sign-in off: the local owner and one workspace standing for this project."""
+    With sign-in off: the local user owns every workspace."""
     if not settings.auth_required:
-        target = settings.project.target.name
-        local = {"workspace_id": LOCAL_WORKSPACE, "name": target, "slug": LOCAL_WORKSPACE,
-                 "org_name": target, "role": "owner"}  # fmt: skip
-        return {"user": who.model_dump(), "workspaces": [local], "accepted_invitations": 0,
-                "auth_required": False}  # fmt: skip
+        every = accounts.list_all_workspaces(conn)
+        return {"user": who.model_dump(), "workspaces": [w.model_dump() for w in every],
+                "accepted_invitations": 0, "auth_required": False}  # fmt: skip
     accepted = accounts.accept_invitations(conn, who)
     mine = accounts.list_workspaces_for(conn, who.user_id)
     return {
@@ -103,7 +99,7 @@ def me(who: Principal = SignedIn, conn: psycopg.Connection = Conn,
 
 def _ws(access: Access) -> str:
     """The workspace id, for routes that only exist when sign-in is on."""
-    if access.workspace_id is None:
+    if not access.signed_in:
         raise HTTPException(404, "Team settings need sign-in turned on (AUTH_REQUIRED=true).")
     return access.workspace_id
 
@@ -172,6 +168,45 @@ def audit(limit: int = 100, access: Access = Owner, conn: psycopg.Connection = C
     return accounts.list_audit(conn, _ws(access), max(1, min(limit, 500)))
 
 
+@app.post("/api/workspaces")
+def create_workspace(
+    body: NewWorkspaceInput,
+    who: Principal = SignedIn,
+    conn: psycopg.Connection = Conn,
+    settings: Settings = Cfg,
+) -> dict:
+    """A new workspace (one tracked brand and its competitors). The creator becomes its owner."""
+    try:
+        ws = accounts.create_workspace_for(conn, who, body, add_owner=settings.auth_required)
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    return {"workspace_id": ws, "slug": body.slug}
+
+
+@app.get("/api/workspace/brands", dependencies=[Viewer])
+def brands(conn: psycopg.Connection = Conn) -> list[dict[str, Any]]:
+    return [b.model_dump() for b in tenancy.load_brands(conn)]
+
+
+class BrandsBody(BaseModel):
+    brands: list[Brand] = Field(min_length=1, max_length=20)
+
+
+@app.put("/api/workspace/brands")
+def set_brands(body: BrandsBody, access: Access = Owner,
+               conn: psycopg.Connection = Conn) -> list[dict[str, Any]]:  # fmt: skip
+    """Replace the workspace's brand set: exactly one target brand plus competitors."""
+    try:
+        accounts.record(conn, access.workspace_id, access.principal, "brands.updated",
+                        None, {"brands": [b.name for b in body.brands]})  # fmt: skip
+        saved = accounts.replace_brands(conn, body.brands)
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    return [b.model_dump() for b in saved]
+
+
 # ---------------------------------------------------------------- status & overview
 
 
@@ -181,17 +216,19 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/status", dependencies=[Viewer])
-def status(settings: Settings = Cfg) -> dict[str, Any]:
+def status(settings: Settings = Cfg, conn: psycopg.Connection = Conn) -> dict[str, Any]:
     ok, msg = check_connection() if settings.supabase_db_url else (False, "SUPABASE_DB_URL not set")
     p = settings.project
+    try:
+        p = tenancy.project_for(conn, settings.project)
+        project: dict[str, Any] = {"name": p.project, "market": p.market,
+                                   "target": p.target.name,
+                                   "competitors": [b.name for b in p.competitors]}  # fmt: skip
+    except ValueError as exc:  # a new workspace before its brands are set
+        project = {"name": None, "error": str(exc)}
     return {
         "db": {"ok": ok, "message": msg[:120]},
-        "project": {
-            "name": p.project,
-            "market": p.market,
-            "target": p.target.name,
-            "competitors": [b.name for b in p.competitors],
-        },  # fmt: skip
+        "project": project,
         "providers": [
             {
                 "name": c.name,
@@ -255,8 +292,8 @@ def discovery_plan(body: DiscoveryBody, settings: Settings = Cfg) -> dict[str, A
         raise HTTPException(400, str(exc)) from exc
 
 
-@app.post("/api/jobs/discovery", dependencies=[Editor])
-def start_discovery(body: DiscoveryBody, settings: Settings = Cfg) -> Job:
+@app.post("/api/jobs/discovery")
+def start_discovery(body: DiscoveryBody, settings: Settings = Cfg, access: Access = Editor) -> Job:
     try:
         plan = plan_discovery(_discovery_input(body), settings)
     except (ValueError, FileNotFoundError) as exc:
@@ -272,7 +309,7 @@ def start_discovery(body: DiscoveryBody, settings: Settings = Cfg) -> Job:
                                 body.prompt_ids, on_progress=on_progress)  # fmt: skip
         return {"run_ids": ids}
 
-    return jobs.submit("discovery", body.model_dump(), run)
+    return jobs.submit("discovery", body.model_dump(), run, workspace_id=access.workspace_id)
 
 
 class AskBody(BaseModel):
@@ -318,8 +355,13 @@ def ask_plan(
         raise HTTPException(400, str(exc)) from exc
 
 
-@app.post("/api/jobs/ask", dependencies=[Editor])
-def start_ask(body: AskBody, settings: Settings = Cfg, conn: psycopg.Connection = Conn) -> Job:
+@app.post("/api/jobs/ask")
+def start_ask(
+    body: AskBody,
+    settings: Settings = Cfg,
+    conn: psycopg.Connection = Conn,
+    access: Access = Editor,
+) -> Job:
     """Ask custom questions (billed), then measure the answers (free). Runs are 'adhoc', so
     they never mix into the panel-based headline numbers."""
     prompts = _custom_prompts(body, conn)
@@ -343,7 +385,7 @@ def start_ask(body: AskBody, settings: Settings = Cfg, conn: psycopg.Connection 
             services.diagnose_run(run_id)
         return {"run_ids": ids, "prompt_ids": [p.prompt_id for p in prompts]}
 
-    return jobs.submit("ask", body.model_dump(), run)
+    return jobs.submit("ask", body.model_dump(), run, workspace_id=access.workspace_id)
 
 
 @app.get("/api/custom-questions", dependencies=[Viewer])
@@ -398,15 +440,15 @@ class DiagnoseBody(BaseModel):
     check_accuracy: bool = False
 
 
-@app.post("/api/jobs/diagnose", dependencies=[Editor])
-def start_diagnose(body: DiagnoseBody, settings: Settings = Cfg) -> Job:
+@app.post("/api/jobs/diagnose")
+def start_diagnose(body: DiagnoseBody, settings: Settings = Cfg, access: Access = Editor) -> Job:
     if (body.label_sentiment or body.check_accuracy) and not settings.openai_api_key:
         raise HTTPException(400, "LLM labelling needs OPENAI_API_KEY.")
 
     def run(progress: ProgressFn) -> dict[str, Any]:
         return services.diagnose_run(body.run_id, body.label_sentiment, body.check_accuracy)
 
-    return jobs.submit("diagnose", body.model_dump(), run)
+    return jobs.submit("diagnose", body.model_dump(), run, workspace_id=access.workspace_id)
 
 
 # ---------------------------------------------------------------- opportunities
@@ -426,13 +468,13 @@ class RunBody(BaseModel):
     run_id: str
 
 
-@app.post("/api/jobs/opportunities", dependencies=[Editor])
-def start_opportunities(body: RunBody) -> Job:
+@app.post("/api/jobs/opportunities")
+def start_opportunities(body: RunBody, access: Access = Editor) -> Job:
     def run(progress: ProgressFn) -> dict[str, Any]:
         found = services.opportunities_for(body.run_id)
         return {"n_opportunities": len(found)}
 
-    return jobs.submit("opportunities", body.model_dump(), run)
+    return jobs.submit("opportunities", body.model_dump(), run, workspace_id=access.workspace_id)
 
 
 class ReviewBody(BaseModel):
@@ -471,8 +513,8 @@ def knowledge(conn: psycopg.Connection = Conn) -> dict[str, Any]:
     return {"stats": kb_stats(conn), "local_docs": local, "error": error}
 
 
-@app.post("/api/jobs/ingest", dependencies=[Editor])
-def start_ingest(settings: Settings = Cfg) -> Job:
+@app.post("/api/jobs/ingest")
+def start_ingest(settings: Settings = Cfg, access: Access = Editor) -> Job:
     if not settings.openai_api_key:
         raise HTTPException(400, "Embedding needs OPENAI_API_KEY.")
 
@@ -480,7 +522,7 @@ def start_ingest(settings: Settings = Cfg) -> Job:
         with get_conn() as conn:
             return ingest_knowledge(settings, PostgresCopilotRepository(conn)).model_dump()
 
-    return jobs.submit("ingest", {}, run)
+    return jobs.submit("ingest", {}, run, workspace_id=access.workspace_id)
 
 
 @app.get("/api/variants", dependencies=[Viewer])
@@ -501,15 +543,15 @@ class OpportunityBody(BaseModel):
     opportunity_id: str
 
 
-@app.post("/api/jobs/draft", dependencies=[Editor])
-def start_draft(body: OpportunityBody, settings: Settings = Cfg) -> Job:
+@app.post("/api/jobs/draft")
+def start_draft(body: OpportunityBody, settings: Settings = Cfg, access: Access = Editor) -> Job:
     if not settings.openai_api_key:
         raise HTTPException(400, "Drafting needs OPENAI_API_KEY.")
 
     def run(progress: ProgressFn) -> dict[str, Any]:
         return services.draft_for(body.opportunity_id)
 
-    return jobs.submit("draft", body.model_dump(), run)
+    return jobs.submit("draft", body.model_dump(), run, workspace_id=access.workspace_id)
 
 
 @app.post("/api/variants/{variant_id}/review")
@@ -517,7 +559,8 @@ def review_draft(variant_id: str, body: ReviewBody, access: Access = Editor,
                  conn: psycopg.Connection = Conn) -> dict[str, str]:  # fmt: skip
     who = access.principal
     try:
-        services.review(variant_id, body.status, who.email, body.notes)
+        with tenancy.use_workspace(access.workspace_id):
+            services.review(variant_id, body.status, who.email, body.notes)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     accounts.record(conn, access.workspace_id, who, f"draft.{body.status}", variant_id)
@@ -528,19 +571,30 @@ def review_draft(variant_id: str, body: ReviewBody, access: Access = Editor,
 # ---------------------------------------------------------------- agent
 
 
-@app.get("/api/agent/runs", dependencies=[Viewer])
-def agent_runs() -> list[dict]:
+@app.get("/api/agent/runs")
+def agent_runs(access: Access = Viewer) -> list[dict]:
     from src.agent.tools import list_agent_runs
 
-    return list_agent_runs()
+    with tenancy.use_workspace(access.workspace_id):
+        return list_agent_runs()
 
 
-@app.get("/api/agent/runs/{thread_id}", dependencies=[Viewer])
-def agent_run(thread_id: str, settings: Settings = Cfg) -> dict[str, Any]:
+def _own_thread(conn: psycopg.Connection, thread_id: str) -> None:
+    """404 unless the agent run belongs to this request's workspace. The agent's own
+    checkpoint tables are not workspace-scoped, so check before reading or resuming."""
+    if not conn.execute("SELECT 1 FROM agent_runs WHERE thread_id = %s", (thread_id,)).fetchone():
+        raise HTTPException(404, "Agent run not found")
+
+
+@app.get("/api/agent/runs/{thread_id}")
+def agent_run(thread_id: str, access: Access = Viewer, settings: Settings = Cfg,
+              conn: psycopg.Connection = Conn) -> dict[str, Any]:  # fmt: skip
     from src.agent import get_run, postgres_checkpointer
     from src.agent.tools import PostgresAgentTools
 
-    with postgres_checkpointer(settings.require("supabase_db_url")) as cp:
+    _own_thread(conn, thread_id)
+    with (tenancy.use_workspace(access.workspace_id),
+          postgres_checkpointer(settings.require("supabase_db_url")) as cp):  # fmt: skip
         st, pending, values = get_run(PostgresAgentTools(), cp, thread_id)
     return {"thread_id": thread_id, "status": st, "pending": pending, "values": values}
 
@@ -556,8 +610,8 @@ class AgentBody(BaseModel):
     check_accuracy: bool = False
 
 
-@app.post("/api/jobs/agent", dependencies=[Editor])
-def start_agent(body: AgentBody, settings: Settings = Cfg) -> Job:
+@app.post("/api/jobs/agent")
+def start_agent(body: AgentBody, settings: Settings = Cfg, access: Access = Editor) -> Job:
     from src.agent import postgres_checkpointer, start_run
     from src.agent.tools import PostgresAgentTools
 
@@ -568,7 +622,7 @@ def start_agent(body: AgentBody, settings: Settings = Cfg) -> Job:
             tid, st, pending, _ = start_run(PostgresAgentTools(), cp, params)
         return {"thread_id": tid, "status": st, "awaiting_review": bool(pending)}
 
-    return jobs.submit("agent", params, run)
+    return jobs.submit("agent", params, run, workspace_id=access.workspace_id)
 
 
 class ResumeBody(BaseModel):
@@ -583,6 +637,7 @@ def resume_agent(thread_id: str, body: ResumeBody, access: Access = Editor,
     from src.agent import postgres_checkpointer, resume_run
     from src.agent.tools import PostgresAgentTools
 
+    _own_thread(conn, thread_id)
     decision = {**body.model_dump(), "reviewer": access.principal.email}
     accounts.record(conn, access.workspace_id, access.principal, "agent.reviewed", thread_id,
                     {"approved": body.approved, "rejected": body.rejected})  # fmt: skip
@@ -593,7 +648,9 @@ def resume_agent(thread_id: str, body: ResumeBody, access: Access = Editor,
             st, pending, _ = resume_run(PostgresAgentTools(), cp, thread_id, decision)
         return {"thread_id": thread_id, "status": st}
 
-    return jobs.submit("agent_resume", {"thread_id": thread_id, **decision}, run)
+    return jobs.submit(
+        "agent_resume", {"thread_id": thread_id, **decision}, run, workspace_id=access.workspace_id
+    )
 
 
 # ---------------------------------------------------------------- experiments
@@ -619,13 +676,14 @@ class ExperimentBody(BaseModel):
 @app.post("/api/experiments")
 def plan_experiment(body: ExperimentBody, access: Access = Editor) -> dict[str, str]:
     try:
-        eid = services.plan_experiment(
-            body.variant_id,
-            body.opportunity_id,
-            body.baseline_run_id,
-            access.principal.email,
-            body.design,
-        )
+        with tenancy.use_workspace(access.workspace_id):
+            eid = services.plan_experiment(
+                body.variant_id,
+                body.opportunity_id,
+                body.baseline_run_id,
+                access.principal.email,
+                body.design,
+            )
     except (ValueError, KeyError) as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"experiment_id": eid}
@@ -635,12 +693,17 @@ class RetestBody(BaseModel):
     repeats: int = Field(3, ge=1, le=5)
 
 
-@app.post("/api/jobs/experiments/{experiment_id}/retest", dependencies=[Editor])
-def start_retest(experiment_id: str, body: RetestBody) -> Job:
+@app.post("/api/jobs/experiments/{experiment_id}/retest")
+def start_retest(experiment_id: str, body: RetestBody, access: Access = Editor) -> Job:
     def run(progress: ProgressFn) -> Any:
         return services.retest(experiment_id, body.repeats).model_dump()
 
-    return jobs.submit("retest", {"experiment_id": experiment_id, **body.model_dump()}, run)
+    return jobs.submit(
+        "retest",
+        {"experiment_id": experiment_id, **body.model_dump()},
+        run,
+        workspace_id=access.workspace_id,
+    )
 
 
 # ---------------------------------------------------------------- validation
@@ -674,15 +737,30 @@ def validation_report(sample_version: str, conn: psycopg.Connection = Conn) -> d
 
 
 @app.get("/api/models", dependencies=[Viewer])
-def models() -> dict[str, Any]:
-    """Latest visibility-model results (main and strict sets) with a robustness verdict."""
-    from src.modelling.results import model_insights
+def models(conn: psycopg.Connection = Conn) -> dict[str, Any]:
+    """Latest visibility-model results (main and strict sets) with a robustness verdict.
+    Models are trained offline per brand; a workspace sees only its own target brand's."""
+    from src.modelling.results import model_insights, robustness
 
-    return model_insights()
+    names = {b.name for b in tenancy.load_brands(conn) if b.is_target}
+    out = model_insights()
+    for key in ("main", "strict"):
+        run_ = out.get(key)
+        if run_ and (run_.get("dataset") or {}).get("target") not in names:
+            out[key] = None
+    out["robustness"] = robustness(out["main"], out["strict"])
+    return out
 
 
 REPORT_DIRS = {"run_report": ROOT_DIR / "reports" / "runs",
                "evaluation_report": ROOT_DIR / "reports" / "evals"}  # fmt: skip
+
+
+def _report_dir(prefix: str, workspace_id: str) -> Path:
+    """Reports hold workspace data, so each workspace has its own folder."""
+    return REPORT_DIRS[prefix] / workspace_id
+
+
 _REPORT_NAME = re.compile(r"^(run_report|evaluation_report)_[A-Za-z0-9_-]+\.(pdf|html)$")
 
 
@@ -691,8 +769,8 @@ class ReportBody(BaseModel):
     run_id: str | None = None
 
 
-@app.post("/api/jobs/report", dependencies=[Editor])
-def start_report(body: ReportBody) -> Job:
+@app.post("/api/jobs/report")
+def start_report(body: ReportBody, access: Access = Editor) -> Job:
     """Build a PDF report in the background; download it from /api/reports/{file}."""
     if body.kind == "run" and not body.run_id:
         raise HTTPException(400, "run_id is required for a run report")
@@ -701,34 +779,35 @@ def start_report(body: ReportBody) -> Job:
         if body.kind == "run":
             from src.run_report import build_run_report
 
-            path = build_run_report(body.run_id)
+            path = build_run_report(body.run_id, _report_dir("run_report", access.workspace_id))
         else:
             from evals.report_pdf import build_report
 
-            path = build_report()
+            path = build_report(out_dir=_report_dir("evaluation_report", access.workspace_id))
         return {"file": path.name, "format": path.suffix.lstrip(".")}
 
-    return jobs.submit("report", body.model_dump(), run)
+    return jobs.submit("report", body.model_dump(), run, workspace_id=access.workspace_id)
 
 
-@app.get("/api/reports", dependencies=[Viewer])
-def list_reports() -> list[dict[str, Any]]:
+@app.get("/api/reports")
+def list_reports(access: Access = Viewer) -> list[dict[str, Any]]:
     out = []
-    for prefix, folder in REPORT_DIRS.items():
-        for f in folder.glob(f"{prefix}_*.pdf"):
+    for prefix in REPORT_DIRS:
+        for f in _report_dir(prefix, access.workspace_id).glob(f"{prefix}_*.pdf"):
             st = f.stat()
             out.append({"file": f.name, "kind": prefix.removesuffix("_report"),
                         "size_kb": round(st.st_size / 1024), "created": st.st_mtime})  # fmt: skip
     return sorted(out, key=lambda r: r["created"], reverse=True)[:30]
 
 
-@app.get("/api/reports/{name}", dependencies=[Viewer])
-def download_report(name: str) -> FileResponse:
+@app.get("/api/reports/{name}")
+def download_report(name: str, access: Access = Viewer) -> FileResponse:
     m = _REPORT_NAME.match(name)
     if not m:
         raise HTTPException(400, "Not a report file name")
-    path = (REPORT_DIRS[m.group(1)] / name).resolve()
-    if path.parent != REPORT_DIRS[m.group(1)].resolve() or not path.is_file():
+    folder = _report_dir(m.group(1), access.workspace_id).resolve()
+    path = (folder / name).resolve()
+    if path.parent != folder or not path.is_file():
         raise HTTPException(404, "Report not found")
     media = "application/pdf" if name.endswith(".pdf") else "text/html"
     return FileResponse(path, media_type=media, filename=name)
@@ -737,14 +816,14 @@ def download_report(name: str) -> FileResponse:
 # ---------------------------------------------------------------- jobs
 
 
-@app.get("/api/jobs", dependencies=[Viewer])
-def list_jobs() -> list[Job]:
-    return jobs.list()
+@app.get("/api/jobs")
+def list_jobs(access: Access = Viewer) -> list[Job]:
+    return jobs.list(access.workspace_id)
 
 
-@app.get("/api/jobs/{job_id}", dependencies=[Viewer])
-def get_job(job_id: str) -> Job:
-    job = jobs.get(job_id)
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str, access: Access = Viewer) -> Job:
+    job = jobs.get(job_id, access.workspace_id)
     if not job:
         raise HTTPException(404, "Job not found (the API may have restarted)")
     return job

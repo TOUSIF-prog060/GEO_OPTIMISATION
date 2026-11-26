@@ -1,6 +1,6 @@
 # Production plan: from capstone to product
 
-Status: approved 24 Nov 2026. P1a done; P1b next.
+Status: approved 24 Nov 2026. P1a and P1b done; P2 next.
 
 This plan describes what Beyond the Search Bar needs before many companies can use it at
 once. The target load is about 10,000 users. It compares the product with what is on the
@@ -162,7 +162,7 @@ Split in two:
   workspaces, memberships, invitations and an audit log; Team page; approvals record the
   signed-in user; CORS from settings. RLS turned on for every table, which closed a live
   Data API exposure (see DECISION_LOG). Only one workspace may exist.
-- **P1b (next).** Everything below that is not yet done: `workspace_id` on the data tables,
+- **P1b (done 27 Nov 2026).** Everything below that was not yet done: `workspace_id` on the data tables,
   brand config in the database, more than one workspace.
 
 Full scope:

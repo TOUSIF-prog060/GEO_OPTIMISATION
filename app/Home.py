@@ -9,7 +9,10 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app._workspace import enter as _enter_workspace  # noqa: E402
 from src.config import get_settings  # noqa: E402
+
+_enter_workspace()
 from src.db import check_connection, get_conn  # noqa: E402
 from src.reporting import (  # noqa: E402
     category_matrix,

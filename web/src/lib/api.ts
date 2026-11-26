@@ -394,6 +394,8 @@ export const api = {
     request<T>(path, { method: "POST", body: JSON.stringify(body ?? {}) }),
   patch: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "PATCH", body: JSON.stringify(body ?? {}) }),
+  put: <T>(path: string, body?: unknown) =>
+    request<T>(path, { method: "PUT", body: JSON.stringify(body ?? {}) }),
   del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 
@@ -405,6 +407,9 @@ export type Me = {
   workspaces: WorkspaceSummary[];
   accepted_invitations: string[];
 };
+/** A tracked brand. Each workspace has exactly one target (yours) plus competitors. */
+export type Brand = { name: string; is_target: boolean; aliases: string[] };
+export type NewWorkspace = { name: string; market: string; language: string; brands: Brand[] };
 export type Member = { user_id: string; email: string; role: Role; created_at: string };
 export type Invitation = { email: string; role: Role; invited_by: string; created_at: string };
 export type Members = { members: Member[]; invitations: Invitation[]; your_role: Role };

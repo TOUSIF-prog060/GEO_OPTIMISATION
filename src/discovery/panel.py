@@ -69,7 +69,7 @@ def sync_brands(conn: psycopg.Connection, project: ProjectConfig) -> int:
                 """
                 INSERT INTO brands (name, aliases, market, is_target)
                 VALUES (%s, %s, %s, %s)
-                ON CONFLICT (name) DO UPDATE
+                ON CONFLICT (workspace_id, name) DO UPDATE
                 SET aliases = EXCLUDED.aliases, market = EXCLUDED.market,
                     is_target = EXCLUDED.is_target
                 """,
@@ -89,7 +89,7 @@ def sync_prompts(conn: psycopg.Connection, rows: list[PromptRow], panel_version:
                 """
                 INSERT INTO prompts (prompt_id, text, category, intent, language, panel_version)
                 VALUES (%s, %s, %s, %s, %s, %s)
-                ON CONFLICT (prompt_id) DO NOTHING
+                ON CONFLICT (workspace_id, prompt_id) DO NOTHING
                 """,
                 (r.prompt_id, r.text, r.category, r.intent, r.language, panel_version),
             )

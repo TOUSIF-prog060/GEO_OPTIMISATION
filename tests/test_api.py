@@ -11,13 +11,16 @@ from src.api import auth, main
 from src.api.jobs import JobManager
 from src.config import Settings, load_project_config
 
+WS = "11111111-1111-1111-1111-111111111111"
+OTHER_WS = "22222222-2222-2222-2222-222222222222"
+
 # ---------------------------------------------------------------- job manager
 
 
-def wait(jm: JobManager, job_id: str, timeout: float = 5.0):
+def wait(jm: JobManager, job_id: str, timeout: float = 5.0, ws: str = WS):
     end = time.time() + timeout
     while time.time() < end:
-        job = jm.get(job_id)
+        job = jm.get(job_id, ws)
         if job and job.status in {"done", "failed"}:
             return job
         time.sleep(0.02)
@@ -31,7 +34,7 @@ def test_job_runs_and_reports_progress() -> None:
         progress({"done": 1, "total": 2})
         return {"ok": True}
 
-    job = wait(jm, jm.submit("demo", {"a": 1}, fn).job_id)
+    job = wait(jm, jm.submit("demo", {"a": 1}, fn, workspace_id=WS).job_id)
     assert job.status == "done" and job.result == {"ok": True}
     assert job.progress == {"done": 1, "total": 2} and job.finished_at
 
@@ -42,18 +45,29 @@ def test_job_failure_is_recorded_not_raised() -> None:
     def fn(progress):
         raise ValueError("boom")
 
-    job = wait(jm, jm.submit("demo", {}, fn).job_id)
+    job = wait(jm, jm.submit("demo", {}, fn, workspace_id=WS).job_id)
     assert job.status == "failed" and job.error == "ValueError: boom"
 
 
 def test_job_list_trims_finished() -> None:
     jm = JobManager(keep=2)
-    ids = [jm.submit("d", {}, lambda p: None).job_id for _ in range(3)]
+    ids = [jm.submit("d", {}, lambda p: None, workspace_id=WS).job_id for _ in range(3)]
     for i in ids:
-        if jm.get(i):
+        if jm.get(i, WS):
             wait(jm, i)
-    jm.submit("d", {}, lambda p: None)
-    assert len(jm.list()) <= 3
+    jm.submit("d", {}, lambda p: None, workspace_id=WS)
+    assert len(jm.list(WS)) <= 3
+
+
+def test_job_runs_inside_its_workspace_and_is_hidden_from_others() -> None:
+    from src import tenancy
+
+    jm = JobManager()
+    job_id = jm.submit("d", {}, lambda p: tenancy.current_workspace(), workspace_id=WS).job_id
+    job = wait(jm, job_id)
+    assert job.result == WS  # connections opened by the job are scoped to it
+    assert tenancy.current_workspace() is None  # and nothing leaks to this thread
+    assert jm.get(job.job_id, OTHER_WS) is None and jm.list(OTHER_WS) == []
 
 
 # ---------------------------------------------------------------- endpoints
@@ -74,7 +88,7 @@ class FakeConn:
 
 
 OWNER = Access(principal=Principal(user_id="u1", email="ts@x.com", email_verified=True),
-               workspace_id="11111111-1111-1111-1111-111111111111", role="owner")  # fmt: skip
+               workspace_id=WS, role="owner")  # fmt: skip
 
 
 @pytest.fixture
@@ -96,6 +110,7 @@ def test_health(client: TestClient) -> None:
 
 def test_status_reports_keys_without_values(client: TestClient, monkeypatch) -> None:
     monkeypatch.setattr(main, "check_connection", lambda: (True, "PostgreSQL 17"))
+    monkeypatch.setattr(main.tenancy, "project_for", lambda conn, base: base)
     s = Settings(project=load_project_config(), gemini_api_key="secret-g", supabase_db_url="x")
     main.app.dependency_overrides[main.settings_dep] = lambda: s
     body = client.get("/api/status").json()
@@ -217,8 +232,10 @@ def test_report_job_and_download(client: TestClient, monkeypatch, tmp_path) -> N
     monkeypatch.setattr(main, "REPORT_DIRS", {"run_report": runs_dir,
                                               "evaluation_report": eval_dir})  # fmt: skip
 
-    def fake_build(run_id):
-        p = runs_dir / f"run_report_{run_id[:8]}_20260101-000000.pdf"
+    def fake_build(run_id, out_dir):
+        assert out_dir == runs_dir / WS  # each workspace has its own report folder
+        out_dir.mkdir()
+        p = out_dir / f"run_report_{run_id[:8]}_20260101-000000.pdf"
         p.write_bytes(b"%PDF-1.4 test")
         return p
 
@@ -256,5 +273,20 @@ def test_models_endpoint_returns_insights(client: TestClient, monkeypatch) -> No
         lambda models_dir=None: {"main": None, "strict": None,
                                  "robustness": {"status": "no_run", "note": "x"}},
     )  # fmt: skip
+    monkeypatch.setattr(main.tenancy, "load_brands", lambda conn: [])
     body = client.get("/api/models").json()
     assert body["robustness"]["status"] == "no_run"
+
+
+def test_models_hide_another_brands_results(client: TestClient, monkeypatch) -> None:
+    from src.config import Brand
+    from src.modelling import results
+
+    run_ = {"dataset": {"target": "Sephora India"}, "summary": []}
+    monkeypatch.setattr(results, "model_insights", lambda: {"main": run_, "strict": None})
+    mine = [Brand(name="Sephora India", is_target=True, aliases=["Sephora"])]
+    monkeypatch.setattr(main.tenancy, "load_brands", lambda conn: mine)
+    assert client.get("/api/models").json()["main"] == run_
+    other = [Brand(name="Nykaa", is_target=True, aliases=["Nykaa"])]
+    monkeypatch.setattr(main.tenancy, "load_brands", lambda conn: other)
+    assert client.get("/api/models").json()["main"] is None

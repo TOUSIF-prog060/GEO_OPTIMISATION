@@ -11,11 +11,14 @@ from psycopg.types.json import Jsonb
 from src.accounts.models import (
     Invitation,
     Member,
+    NewWorkspaceInput,
     Principal,
     Role,
     WorkspaceSummary,
+    check_brand_set,
     normalise_email,
 )
+from src.config import Brand
 
 logger = logging.getLogger(__name__)
 
@@ -214,18 +217,101 @@ def count_workspaces(conn: psycopg.Connection) -> int:
     return row[0] if row else 0
 
 
+def list_all_workspaces(conn: psycopg.Connection) -> list[WorkspaceSummary]:
+    """Every workspace, as its owner. Only for sign-in off (one local user owns them all)."""
+    rows = conn.execute(
+        """
+        SELECT w.workspace_id::text, w.name, w.slug, o.name
+        FROM workspaces w JOIN organizations o USING (org_id)
+        ORDER BY w.created_at
+        """
+    ).fetchall()
+    return [
+        WorkspaceSummary(workspace_id=r[0], name=r[1], slug=r[2], org_name=r[3], role="owner")
+        for r in rows
+    ]
+
+
+def _insert_brands(conn: psycopg.Connection, workspace_id: str, market: str,
+                   brands: list[Brand]) -> None:  # fmt: skip
+    for b in brands:
+        conn.execute(
+            """
+            INSERT INTO brands (workspace_id, name, aliases, market, is_target)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (workspace_id, name) DO UPDATE
+            SET aliases = EXCLUDED.aliases, is_target = EXCLUDED.is_target
+            """,
+            (workspace_id, b.name.strip(), [a.strip() for a in b.aliases if a.strip()],
+             market, b.is_target),
+        )  # fmt: skip
+
+
+def create_workspace_for(
+    conn: psycopg.Connection, who: Principal, inp: NewWorkspaceInput, add_owner: bool = True
+) -> str:
+    """Create an organisation, a workspace and its brand set; the creator becomes owner.
+    `add_owner` is False with sign-in off, where the local user owns every workspace.
+    Runs on an unscoped connection, so workspace_id is written explicitly. Commits."""
+    if conn.execute("SELECT 1 FROM workspaces WHERE slug = %s", (inp.slug,)).fetchone():
+        raise ValueError(f"The address '{inp.slug}' is taken. Choose another.")
+    org = conn.execute(
+        "INSERT INTO organizations (name) VALUES (%s) RETURNING org_id::text",
+        (inp.org_name or inp.name,),
+    ).fetchone()
+    ws = conn.execute(
+        """
+        INSERT INTO workspaces (org_id, name, slug, market, language)
+        VALUES (%s, %s, %s, %s, %s) RETURNING workspace_id::text
+        """,
+        (org[0] if org else None, inp.name, inp.slug, inp.market.upper(), inp.language.lower()),
+    ).fetchone()
+    workspace_id = ws[0] if ws else ""
+    _insert_brands(conn, workspace_id, inp.market.upper(), inp.brands)
+    if add_owner:
+        conn.execute(
+            "INSERT INTO memberships (workspace_id, user_id, email, role) "
+            "VALUES (%s, %s, %s, 'owner')",
+            (workspace_id, who.user_id, who.email),
+        )
+    record(conn, workspace_id, who, "workspace.created", inp.name,
+           {"brands": [b.name for b in inp.brands]})  # fmt: skip
+    conn.commit()
+    return workspace_id
+
+
+def replace_brands(conn: psycopg.Connection, brands: list[Brand]) -> list[Brand]:
+    """Set the brand set of the connection's workspace (a scoped connection). Brands left
+    out are removed, unless results already refer to them. Commits."""
+    from src.tenancy import load_brands
+
+    check_brand_set(brands)
+    row = conn.execute("SELECT workspace_id::text, market FROM workspaces").fetchone()
+    if not row:
+        raise ValueError("This connection has not entered a workspace.")
+    keep = {b.name.strip() for b in brands}
+    _insert_brands(conn, row[0], row[1], brands)
+    for old in load_brands(conn):
+        if old.name in keep:
+            continue
+        try:
+            with conn.transaction():
+                conn.execute("DELETE FROM brands WHERE name = %s", (old.name,))
+        except psycopg.errors.ForeignKeyViolation as exc:
+            raise ValueError(
+                f"'{old.name}' already has results, so it cannot be removed. "
+                "Mark it as a competitor instead."
+            ) from exc
+    conn.commit()
+    return load_brands(conn)
+
+
 def create_workspace(
     conn: psycopg.Connection, org_name: str, name: str, slug: str, config_path: str,
     owner_email: str,
 ) -> str:  # fmt: skip
     """Create an organisation and workspace and invite its first owner. Returns workspace_id.
-
-    P1a guard: until P1b scopes every data table by workspace, a second workspace would see the
-    first one's data, so only one workspace may exist."""
-    if count_workspaces(conn) >= 1:
-        raise ValueError(
-            "A workspace already exists. More than one needs per-workspace data scoping (P1b)."
-        )
+    Brands are added afterwards (Settings page, or PUT /api/workspace/brands)."""
     email = normalise_email(owner_email)
     org = conn.execute(
         "INSERT INTO organizations (name) VALUES (%s) RETURNING org_id::text", (org_name,)

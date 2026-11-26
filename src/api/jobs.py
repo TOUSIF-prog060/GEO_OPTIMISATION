@@ -17,6 +17,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from src.tenancy import use_workspace
+
 logger = logging.getLogger(__name__)
 
 JobStatus = Literal["queued", "running", "done", "failed"]
@@ -25,6 +27,7 @@ JobStatus = Literal["queued", "running", "done", "failed"]
 class Job(BaseModel):
     job_id: str
     kind: str
+    workspace_id: str
     params: dict[str, Any] = Field(default_factory=dict)
     status: JobStatus = "queued"
     progress: dict[str, Any] = Field(default_factory=dict)
@@ -45,22 +48,27 @@ class JobManager:
         self._lock = threading.Lock()
         self._keep = keep
 
-    def submit(self, kind: str, params: dict[str, Any], fn: JobFn) -> Job:
-        job = Job(job_id=uuid.uuid4().hex[:12], kind=kind, params=params)
+    def submit(self, kind: str, params: dict[str, Any], fn: JobFn, *, workspace_id: str) -> Job:
+        """Queue `fn` to run inside `workspace_id`: its database connections are scoped to it."""
+        job = Job(job_id=uuid.uuid4().hex[:12], kind=kind, params=params,
+                  workspace_id=workspace_id)  # fmt: skip
         with self._lock:
             self._jobs[job.job_id] = job
             self._trim()
-        self._pool.submit(self._run, job.job_id, fn)
+        self._pool.submit(self._run, job.job_id, workspace_id, fn)
         return job
 
-    def get(self, job_id: str) -> Job | None:
+    def get(self, job_id: str, workspace_id: str) -> Job | None:
+        """A job of this workspace (another workspace's job reads as missing)."""
         with self._lock:
             job = self._jobs.get(job_id)
-            return job.model_copy(deep=True) if job else None
+            ok = job is not None and job.workspace_id == workspace_id
+            return job.model_copy(deep=True) if ok and job else None
 
-    def list(self) -> list[Job]:
+    def list(self, workspace_id: str) -> list[Job]:
         with self._lock:
-            jobs = [j.model_copy(deep=True) for j in self._jobs.values()]
+            jobs = [j.model_copy(deep=True) for j in self._jobs.values()
+                    if j.workspace_id == workspace_id]  # fmt: skip
         return sorted(jobs, key=lambda j: j.created_at, reverse=True)
 
     def _update(self, job_id: str, **fields: Any) -> None:
@@ -69,14 +77,15 @@ class JobManager:
             for k, v in fields.items():
                 setattr(job, k, v)
 
-    def _run(self, job_id: str, fn: JobFn) -> None:
+    def _run(self, job_id: str, workspace_id: str, fn: JobFn) -> None:
         self._update(job_id, status="running")
 
         def progress(p: dict[str, Any]) -> None:
             self._update(job_id, progress=p)
 
         try:
-            result = fn(progress)
+            with use_workspace(workspace_id):
+                result = fn(progress)
             self._update(job_id, status="done", result=result, finished_at=datetime.now(UTC))
         except Exception as exc:  # report to the UI and log with traceback
             logger.exception("Job %s failed", job_id)

@@ -22,6 +22,7 @@ from src.report_pdf import (
     table,
     to_pdf,
 )
+from src.tenancy import project_for
 
 REPORT_DIR = ROOT_DIR / "reports" / "runs"
 ENGINE = {"perplexity": "Perplexity", "openai": "ChatGPT", "gemini": "Gemini"}
@@ -86,9 +87,9 @@ def build_run_html(run_id: str) -> str:
         raise ValueError(f"Run {run_id} not found")
     if not real["run"]["diagnosed"]:
         raise ValueError("Measure this run before downloading its report.")
-    settings = get_settings()
-    target = settings.project.target.name
     with get_conn() as conn:
+        project = project_for(conn, get_settings().project)
+        target = project.target.name
         opps = list_opportunities(conn, run_id)
         responses = queries.list_responses(conn, run_id, 500)
     run_ = real["run"]
@@ -109,7 +110,7 @@ def build_run_html(run_id: str) -> str:
 <div class="cover">
   <h1>Visibility report</h1>
   <div><b>Beyond the Search Bar</b> — how AI answer engines present {esc(target)} against
-  {esc(", ".join(b.name for b in settings.project.competitors))}.</div>
+  {esc(", ".join(b.name for b in project.competitors))}.</div>
   <div class="meta">{esc(engine)} {esc(run_["model"])} · {esc(kind)} (panel
   {esc(run_["panel_version"])}) · run started {esc(str(run_["started_at"])[:16])} UTC ·
   {run_["n_responses"] - run_["n_errors"]} answers, {run_["n_errors"]} failed calls ·

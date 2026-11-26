@@ -15,9 +15,11 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from src.accounts import Principal  # noqa: E402
 from src.accounts import repository as accounts  # noqa: E402
 from src.config import DEFAULT_CONFIG_PATH, ROOT_DIR, load_project_config  # noqa: E402
 from src.db import get_conn  # noqa: E402
@@ -37,12 +39,21 @@ def main() -> int:
     config_path = str(DEFAULT_CONFIG_PATH.relative_to(ROOT_DIR)).replace("\\", "/")
     try:
         with get_conn() as conn:
-            ws = accounts.create_workspace(conn, args.org, args.name, args.slug, config_path,
-                                           args.owner)  # fmt: skip
+            row = conn.execute(
+                "SELECT workspace_id::text FROM workspaces WHERE slug = %s", (args.slug,)
+            ).fetchone()
+            if row:  # migration 009 creates the pilot workspace; invite its owner
+                ws = row[0]
+                bootstrap = Principal(user_id=str(UUID(int=0)), email="bootstrap")
+                accounts.invite(conn, ws, bootstrap, args.owner, "owner")
+                print(f"Workspace '{args.slug}' exists ({ws}); {args.owner} invited as owner.")
+            else:
+                ws = accounts.create_workspace(conn, args.org, args.name, args.slug,
+                                               config_path, args.owner)  # fmt: skip
+                print(f"Workspace '{args.name}' created ({ws}). Add its brands on Settings.")
     except ValueError as exc:
         logging.error("%s", exc)
         return 1
-    print(f"Workspace '{args.name}' created ({ws}).")
     print("Next: sign up on the sign-in page with the owner email and confirm it.")
     return 0
 

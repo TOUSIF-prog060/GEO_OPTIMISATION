@@ -10,6 +10,8 @@ import {
   LogOut,
   Menu,
   MessagesSquare,
+  Plus,
+  Settings,
   ShieldCheck,
   Users,
   Wrench,
@@ -66,7 +68,7 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
         </span>
       </Link>
 
-      <WorkspaceBlock />
+      <WorkspaceBlock onNavigate={onNavigate} />
 
       <Link href="/" onClick={onNavigate} className={item(path === "/")} data-tour="nav-home">
         <span className={icon(path === "/")}>
@@ -103,17 +105,28 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
         </ol>
       </div>
 
-      {required && (
-      <Link href="/team" onClick={onNavigate} className={item(path.startsWith("/team"))} data-tour="nav-team">
-        <span className={icon(path.startsWith("/team"))}>
-          <Users className="size-4" />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-medium">Team</span>
-          <span className="block text-xs text-muted-foreground">Who can see and change things</span>
-        </span>
-      </Link>
-      )}
+      <div className="space-y-1">
+        <Link href="/settings" onClick={onNavigate} className={item(path.startsWith("/settings"))} data-tour="nav-settings">
+          <span className={icon(path.startsWith("/settings"))}>
+            <Settings className="size-4" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-medium">Settings</span>
+            <span className="block text-xs text-muted-foreground">Your brand and competitors</span>
+          </span>
+        </Link>
+        {required && (
+          <Link href="/team" onClick={onNavigate} className={item(path.startsWith("/team"))} data-tour="nav-team">
+            <span className={icon(path.startsWith("/team"))}>
+              <Users className="size-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">Team</span>
+              <span className="block text-xs text-muted-foreground">Who can see and change things</span>
+            </span>
+          </Link>
+        )}
+      </div>
 
       <div className="mt-auto flex flex-col gap-4 px-1 pb-2">
         <Button
@@ -172,9 +185,9 @@ export const ROLE_NOTE = {
   owner: "can also invite people and change their roles.",
 } as const;
 
-function WorkspaceBlock() {
+function WorkspaceBlock({ onNavigate }: { onNavigate?: () => void }) {
   const { me, workspace, setWorkspace, required } = useAuth();
-  if (!workspace || !required) return null;
+  if (!workspace) return null;
   const many = (me?.workspaces.length ?? 0) > 1;
   return (
     <div className="mx-1 rounded-lg border bg-card px-3 py-2.5 text-xs">
@@ -195,9 +208,18 @@ function WorkspaceBlock() {
       ) : (
         <p className="mt-0.5 truncate text-sm font-medium">{workspace.name}</p>
       )}
-      <p className="mt-1 text-muted-foreground">
-        <span className="font-medium text-foreground">{ROLE_TEXT[workspace.role]}</span>: {ROLE_NOTE[workspace.role]}
-      </p>
+      {required && (
+        <p className="mt-1 text-muted-foreground">
+          <span className="font-medium text-foreground">{ROLE_TEXT[workspace.role]}</span>: {ROLE_NOTE[workspace.role]}
+        </p>
+      )}
+      <Link
+        href="/workspaces/new"
+        onClick={onNavigate}
+        className="mt-1.5 inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+      >
+        <Plus className="size-3" /> New workspace
+      </Link>
     </div>
   );
 }
@@ -249,6 +271,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </Centered>
     );
+  if (!auth.workspace && path === "/workspaces/new") return <Frame>{children}</Frame>;
   if (!auth.workspace)
     return (
       <Centered>
@@ -259,12 +282,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
           Then come back and refresh.
         </p>
         <div className="mt-5 flex justify-center gap-2">
-          <Button onClick={auth.reloadMe}>Check again</Button>
+          <Button onClick={() => router.push("/workspaces/new")}>Create a workspace</Button>
+          <Button variant="outline" onClick={auth.reloadMe}>Check again</Button>
           <Button variant="outline" onClick={() => void auth.signOut()}>Sign out</Button>
         </div>
       </Centered>
     );
-  return <Frame key={auth.workspace.workspace_id}>{children}</Frame>;
+  return <Frame key={auth.workspace!.workspace_id}>{children}</Frame>;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

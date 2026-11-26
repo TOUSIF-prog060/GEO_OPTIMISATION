@@ -95,7 +95,27 @@ def test_missing_or_malformed_header_is_401(header) -> None:
 # ---------------------------------------------------------------- endpoints and roles
 
 
+class Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+
 class FakeConn:
+    """Records statements; answers workspace lookups with WS."""
+
+    def __init__(self):
+        self.sql: list[tuple] = []
+
+    def execute(self, sql, params=None):
+        self.sql.append((" ".join(sql.split()), params))
+        return Rows([(WS,)] if "FROM workspaces" in sql else [])
+
     def __enter__(self):
         return self
 
@@ -113,8 +133,9 @@ class FakeConn:
 def api(monkeypatch):
     """A client signed in as Alice; tests set her role per workspace."""
     roles: dict[str, str] = {}
+    conn = FakeConn()
     main.app.dependency_overrides[main.settings_dep] = lambda: settings()
-    main.app.dependency_overrides[main.db] = lambda: FakeConn()
+    main.app.dependency_overrides[main.db] = lambda: conn
     main.app.dependency_overrides[auth.current_principal] = lambda: ALICE
     main.jobs = JobManager()
     monkeypatch.setattr(auth.accounts, "get_role", lambda c, ws, uid: roles.get(ws))
@@ -127,6 +148,17 @@ def api(monkeypatch):
     monkeypatch.setattr(main.accounts, "record", lambda *a, **k: audit.append(a))
     yield TestClient(main.app), roles, audit
     main.app.dependency_overrides.clear()
+
+
+def test_access_check_scopes_the_connection_to_the_workspace(api, monkeypatch) -> None:
+    client, roles, _ = api
+    roles[WS] = "viewer"
+    seen: list = []
+    monkeypatch.setattr(main.queries, "list_runs_full", lambda c: seen.append(c.sql[:]) or [])
+    assert client.get("/api/runs").status_code == 200
+    sql = seen[0]  # what had run on the request's connection before the route read data
+    assert ("SET ROLE app_tenant", None) in sql
+    assert ("SELECT set_config('app.workspace_id', %s, false)", (WS,)) in sql
 
 
 def test_no_token_is_401() -> None:
@@ -276,12 +308,30 @@ def test_sign_in_off_runs_everything_as_the_local_owner():
     off = settings(auth_required=False)
     who = auth.current_principal(authorization=None, settings=off)
     assert who == auth.LOCAL_USER
-    access = auth.workspace_role(who=who, conn=None, x_workspace_id="junk", settings=off)
-    assert access.role == "owner" and access.workspace_id is None
+    conn = FakeConn()
+    access = auth.workspace_role(who=who, conn=conn, x_workspace_id=None, settings=off)
+    assert access.role == "owner" and access.workspace_id == WS and not access.signed_in
     assert auth.require_editor(access) is access
+    assert ("SET ROLE app_tenant", None) in conn.sql  # still scoped to one workspace
 
 
-def test_sign_in_off_me_returns_one_local_workspace():
+def test_sign_in_off_unknown_workspace_is_404():
+    off = settings(auth_required=False)
+
+    class NoWorkspaces(FakeConn):
+        def execute(self, sql, params=None):
+            return Rows([])
+
+    with pytest.raises(HTTPException) as exc:
+        auth.workspace_role(who=auth.LOCAL_USER, conn=NoWorkspaces(), x_workspace_id="nope",
+                            settings=off)  # fmt: skip
+    assert exc.value.status_code == 404
+
+
+def test_sign_in_off_me_lists_every_workspace_as_owner(monkeypatch):
+    every = [WorkspaceSummary(workspace_id=w, name="W", slug="w", org_name="O", role="owner")
+             for w in (WS, OTHER_WS)]  # fmt: skip
+    monkeypatch.setattr(main.accounts, "list_all_workspaces", lambda c: every)
     main.app.dependency_overrides[main.settings_dep] = lambda: settings(auth_required=False)
     main.app.dependency_overrides[main.db] = lambda: None
     try:
@@ -289,12 +339,13 @@ def test_sign_in_off_me_returns_one_local_workspace():
     finally:
         main.app.dependency_overrides.clear()
     assert body["auth_required"] is False
-    assert [w["role"] for w in body["workspaces"]] == ["owner"]
+    assert [w["role"] for w in body["workspaces"]] == ["owner", "owner"]
 
 
 def test_sign_in_off_team_routes_say_how_to_turn_it_on():
+    local = Access(principal=auth.LOCAL_USER, workspace_id=WS, role="owner", signed_in=False)
     with pytest.raises(HTTPException) as exc:
-        main._ws(Access(principal=auth.LOCAL_USER, workspace_id=None, role="owner"))
+        main._ws(local)
     assert exc.value.status_code == 404 and "AUTH_REQUIRED" in exc.value.detail
 
 

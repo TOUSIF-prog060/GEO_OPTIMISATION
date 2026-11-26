@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from src.accounts import InviteInput, Principal, normalise_email, role_allows
+from src.accounts import InviteInput, NewWorkspaceInput, Principal, normalise_email, role_allows
 from src.accounts import repository as repo
+from src.config import Brand
 
 WS = "11111111-1111-1111-1111-111111111111"
 BOB = Principal(user_id="u-bob", email="bob@x.com", email_verified=True)
@@ -105,7 +106,48 @@ def test_verified_email_accepts_invitations() -> None:
     assert ins == (WS, "u-bob", "bob@x.com", "editor") and conn.commits == 1
 
 
-def test_only_one_workspace_until_data_is_scoped() -> None:
-    conn = FakeConn({"count(*) FROM workspaces": Cursor([(1,)])})
-    with pytest.raises(ValueError, match="P1b"):
-        repo.create_workspace(conn, "Org", "W", "w-1", "configs/x.yaml", "a@x.com")
+def _brands(*names: str):
+    return [Brand(name=n, is_target=i == 0, aliases=[n]) for i, n in enumerate(names)]
+
+
+def test_new_workspace_input_checks_brands_and_slug() -> None:
+    inp = NewWorkspaceInput(name="Lakmé India", brands=_brands("Lakmé", "Maybelline"))
+    assert inp.slug == "lakm-india" and inp.market == "IN"
+    with pytest.raises(ValueError, match="exactly one"):
+        NewWorkspaceInput(name="W", brands=[Brand(name="A", aliases=["A"])])
+    with pytest.raises(ValueError, match="unique"):
+        NewWorkspaceInput(name="W", brands=_brands("A", "a"))
+    with pytest.raises(ValueError, match="Slug"):
+        NewWorkspaceInput(name="W", slug="Bad Slug!", brands=_brands("A"))
+
+
+def test_create_workspace_for_adds_brands_and_owner() -> None:
+    conn = FakeConn({
+        "INSERT INTO organizations": Cursor([("org-1",)]),
+        "INSERT INTO workspaces": Cursor([(WS,)]),
+        "SELECT 1 FROM workspaces": Cursor([]),
+    })  # fmt: skip
+    inp = NewWorkspaceInput(name="Nykaa watch", brands=_brands("Nykaa", "Tira"))
+    assert repo.create_workspace_for(conn, BOB, inp) == WS
+    brand_rows = [p for s, p in conn.sql if s.startswith("INSERT INTO brands")]
+    assert [r[:2] for r in brand_rows] == [(WS, "Nykaa"), (WS, "Tira")]
+    member = next(p for s, p in conn.sql if s.startswith("INSERT INTO memberships"))
+    assert member == (WS, "u-bob", "bob@x.com") and conn.commits == 1
+
+
+def test_create_workspace_for_rejects_a_taken_slug() -> None:
+    conn = FakeConn({"SELECT 1 FROM workspaces": Cursor([(1,)])})
+    inp = NewWorkspaceInput(name="W", slug="taken", brands=_brands("A"))
+    with pytest.raises(ValueError, match="taken"):
+        repo.create_workspace_for(conn, BOB, inp)
+
+
+def test_create_workspace_for_without_sign_in_adds_no_membership() -> None:
+    conn = FakeConn({
+        "INSERT INTO organizations": Cursor([("org-1",)]),
+        "INSERT INTO workspaces": Cursor([(WS,)]),
+        "SELECT 1 FROM workspaces": Cursor([]),
+    })  # fmt: skip
+    repo.create_workspace_for(conn, BOB, NewWorkspaceInput(name="W", brands=_brands("A")),
+                              add_owner=False)  # fmt: skip
+    assert not any(s.startswith("INSERT INTO memberships") for s, _ in conn.sql)

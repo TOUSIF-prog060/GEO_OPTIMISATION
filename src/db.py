@@ -22,9 +22,22 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 
 def get_conn(db_url: str | None = None) -> psycopg.Connection:
-    """Open a new connection. Caller closes it (use `with get_conn() as conn:`)."""
+    """Open a new connection. Caller closes it (use `with get_conn() as conn:`).
+
+    Inside `src.tenancy.use_workspace(...)` the connection is scoped to that workspace;
+    outside it the connection is unscoped (accounts, migrations)."""
+    from src import tenancy
+
     url = db_url or get_settings().require("supabase_db_url")
-    return psycopg.connect(url, connect_timeout=10)
+    conn = psycopg.connect(url, connect_timeout=10)
+    ws = tenancy.current_workspace()
+    if ws:
+        try:
+            tenancy.enter(conn, ws)
+        except Exception:
+            conn.close()
+            raise
+    return conn
 
 
 def check_connection(db_url: str | None = None) -> tuple[bool, str]:

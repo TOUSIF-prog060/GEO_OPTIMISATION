@@ -178,3 +178,29 @@ are recorded as "local user". On: everything from P1a applies unchanged. Turn it
 deployment other people can reach. The database lockdown from migration 008 stays in force
 either way. The dashboard also moved from port 3000 to 3100, because another app the user had
 installed in Chrome on localhost:3000 was taking over its window.
+
+## 2026-11-27: Phase P1b — one database, many workspaces
+
+Asked to take the product to deployment, following the production plan in order. P1b lets
+several brands use one deployment without seeing each other's data.
+
+- **Isolation is enforced by Postgres, not just by our queries.** Migration 009 adds
+  `workspace_id` to all 24 data tables with a row-level security policy. Each request (and each
+  background job or script) switches its connection to the restricted role `app_tenant` with
+  `app.workspace_id` set. Chosen over adding `WHERE workspace_id = …` to every query by hand
+  because a forgotten filter then returns nothing instead of another customer's data, and the
+  existing queries did not need rewriting. `app_tenant` has no login of its own, so no new
+  secret is needed. A test fails if a new table is added without deciding whether it is
+  workspace data.
+- **Dry run first.** The migration was run inside a transaction against the live database and
+  rolled back, checking that a second workspace sees no pilot rows, cannot write into the
+  pilot, and that a connection with no workspace can neither read nor write.
+- **Brands move to the database.** Each workspace has its own target and competitors, edited on
+  the new Settings page. `configs/beauty_india.yaml` keeps engines, models and prices.
+- **Sign-in off still works.** The local user owns every workspace and can switch between them
+  and create new ones; there are no team accounts until `AUTH_REQUIRED=true`.
+- **Known limits, left for later phases.** The reference set (retailer domains, products,
+  verified facts) is written for the pilot's brands; other workspaces measure mentions without
+  it. The question panels are shared CSV files. Jobs still run in the API process (P2).
+  Offline model training (`src/modelling`) stays a per-brand research pipeline; the dashboard
+  shows a workspace only the models trained for its own target brand.

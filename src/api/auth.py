@@ -25,6 +25,7 @@ import httpx
 import psycopg
 from fastapi import Depends, Header, HTTPException
 
+from src import tenancy
 from src.accounts import Access, Principal, Role, role_allows
 from src.accounts import repository as accounts
 from src.api.deps import db, settings_dep
@@ -144,9 +145,22 @@ def workspace_role(
     x_workspace_id: str | None = Header(None),
     settings: Settings = _Cfg,
 ) -> Access:
-    """The workspace for this request and the person's role in it."""
+    """The workspace for this request and the person's role in it. The request's database
+    connection is then scoped to that workspace (src/tenancy.py)."""
+    access = _resolve_access(who, conn, x_workspace_id, settings)
+    tenancy.enter(conn, access.workspace_id)
+    return access
+
+
+def _resolve_access(
+    who: Principal, conn: psycopg.Connection, x_workspace_id: str | None, settings: Settings
+) -> Access:
     if not settings.auth_required:
-        return Access(principal=who, workspace_id=None, role="owner")
+        try:
+            ws = tenancy.resolve_workspace(conn, x_workspace_id)
+        except (LookupError, ValueError) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return Access(principal=who, workspace_id=ws, role="owner", signed_in=False)
     if x_workspace_id:
         try:
             x_workspace_id = str(UUID(x_workspace_id))

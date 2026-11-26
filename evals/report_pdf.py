@@ -398,4 +398,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    from src.tenancy import cli_workspace
+
+    with cli_workspace():  # the latest real run comes from this workspace
+        main()
