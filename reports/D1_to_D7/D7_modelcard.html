@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model card: is Sephora India named?</title>
+<style>
+  @page { size: A4; margin: 13mm 14mm 13mm 14mm; }
+  :root { --ink:#16202F; --muted:#556072; --rule:#C9D0DA; --tint:#EEF1F5; --plum:#7A2E63; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", Calibri, Arial, sans-serif; font-size: 8.6pt;
+         line-height: 1.38; color: var(--ink); background:#fff; }
+  header { border-bottom: 2px solid var(--plum); padding-bottom: 5px; margin-bottom: 7px; }
+  h1 { font-size: 15pt; margin: 0 0 2px; letter-spacing: -0.2px; }
+  .sub { color: var(--muted); font-size: 8.4pt; margin: 0; }
+  h2 { font-size: 10pt; color: var(--plum); margin: 9px 0 3px; padding-bottom: 1px;
+       border-bottom: 1px solid var(--rule); break-after: avoid; }
+  p { margin: 0 0 4px; }
+  ul { margin: 0 0 4px; padding-left: 14px; }
+  li { margin: 0 0 1.5px; }
+  table { border-collapse: collapse; width: 100%; margin: 3px 0 5px; font-size: 8.1pt;
+          break-inside: avoid; }
+  th, td { text-align: left; padding: 2.2px 5px; border-bottom: 1px solid var(--rule);
+           vertical-align: top; }
+  th { background: var(--tint); font-weight: 600; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.chosen td { font-weight: 600; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  .kv { display: grid; grid-template-columns: 30mm 1fr; gap: 1px 8px; margin-bottom: 4px; }
+  .kv b { font-weight: 600; color: var(--muted); }
+  .ph { background: #FFF4D6; border: 1px dashed #B88A00; padding: 0 3px; }
+  .note { color: var(--muted); font-size: 7.8pt; }
+  code { font-family: Consolas, monospace; font-size: 7.6pt; }
+  footer { margin-top: 7px; padding-top: 4px; border-top: 1px solid var(--rule);
+           color: var(--muted); font-size: 7.4pt; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Model card: is Sephora India named in an AI answer?</h1>
+  <p class="sub">Beyond the Search Bar, an AI discovery intelligence platform (GEO pilot, beauty and skincare, India).
+  ANCP D7. Format follows Mitchell et al. (2019), <i>Model Cards for Model Reporting</i>.</p>
+</header>
+
+<h2>1. Model details</h2>
+<div class="kv">
+  <b>Developed by</b><span><span class="ph">[Team T##: member names]</span>, XIME analytics capstone, <span class="ph">[faculty guide]</span></span>
+  <b>Date and version</b><span>25 Nov 2026; model v1.0 on data v1.0 (SHA-256 <code>8d056e8be9…</code>); code commit <code>17fb5c5</code>; MLflow run <code>f5969fd5</code></span>
+  <b>Model type</b><span>Binary classifier. Chosen model: <b>M1, L2-regularised logistic regression</b> (scikit-learn 1.9.1, C = 1.0 chosen by grouped cross-validation). Compared against a baseline (rate per engine × question type), M2 random forest and M2 gradient boosting.</span>
+  <b>Inputs</b><span>Five categorical factors describing how an answer was produced (see section 3), one-hot encoded into 15 columns. No answer text is used as input.</span>
+  <b>Output</b><span>Probability that the AI answer names Sephora India; odds ratios for each factor level.</span>
+  <b>Selection rule</b><span>Simplest model that beats the baseline on PR-AUC and is within one standard error of the best.</span>
+  <b>Contact</b><span><span class="ph">[team email]</span></span>
+</div>
+
+<h2>2. Intended use</h2>
+<div class="two">
+  <div>
+    <p><b>Primary use.</b> Explain where Sephora India is under-represented in AI answers (which question types, engines and categories) so a brand team can decide where to direct content work first. The model is used for <i>diagnosis and ranking of priorities</i>, not for automated decisions.</p>
+    <p><b>Primary users.</b> Marketing and content analysts at the pilot brand, and the project team. A human reviews every recommendation before anything is published.</p>
+  </div>
+  <div>
+    <p><b>Out of scope.</b></p>
+    <ul>
+      <li>Causal claims ("changing X will make engines name the brand"). Effects are associations.</li>
+      <li>Predicting one specific answer for a high-stakes decision.</li>
+      <li>Other brands, markets or languages without retraining and re-evaluation.</li>
+      <li>Judging the quality of a retailer or product.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>3. Factors</h2>
+<table>
+  <tr><th>Factor</th><th>Levels (reference level first)</th><th>Why it matters</th></tr>
+  <tr><td>Engine</td><td>ChatGPT; Claude, Gemini, Google AI Mode, Perplexity</td><td>Engines retrieve and rank sources differently</td></tr>
+  <tr><td>Question type</td><td>Budget; need, shortlist, where-to-buy</td><td>Shopper intent changes which retailers are named</td></tr>
+  <tr><td>Category</td><td>Foundation; acne skincare, fragrance, haircare, lipstick, sunscreen</td><td>Product range differs by retailer</td></tr>
+  <tr><td>Language</td><td>English; Hinglish</td><td>Indian shoppers ask in both</td></tr>
+  <tr><td>Collection method</td><td>Batched chat; single chat, API</td><td>Controls for how answers were collected</td></tr>
+</table>
+<p class="note">Evaluation is also reported per engine (section 4). Factors <i>not</i> captured: engine model version and subscription plan (not recorded for many rows), user location, personalisation and time of day. "Retailer" category duplicates "where-to-buy" and was dropped.</p>
+
+<h2>4. Metrics</h2>
+<p><b>Primary metric: PR-AUC</b> (area under the precision-recall curve). The brand is named in only 15.6% of answers, so plain accuracy is misleading: always answering "not named" would score 84.4%. A model that ranks at random scores about 0.156 PR-AUC. <b>F1</b> uses a cut-off tuned on inner training folds only. <b>Brier score</b> (lower is better) checks whether predicted probabilities are well calibrated. Variation is reported as mean ± standard deviation over 10 repeats of 5-fold grouped cross-validation (50 test folds), plus how many of the 10 repeats each model beat the baseline.</p>
+<table>
+  <tr><th>Model</th><th class="n">PR-AUC (mean ± sd)</th><th class="n">Repeats beating baseline</th><th class="n">F1</th><th class="n">Brier</th></tr>
+  <tr><td>Baseline: rate per engine × question type</td><td class="n">0.213 ± 0.003</td><td class="n">n/a</td><td class="n">0.342</td><td class="n">0.132</td></tr>
+  <tr class="chosen"><td>M1 logistic regression, L2 (chosen)</td><td class="n">0.250 ± 0.051</td><td class="n">6 of 10</td><td class="n">0.260</td><td class="n">0.138</td></tr>
+  <tr><td>M2 gradient boosting (check)</td><td class="n">0.217 ± 0.023</td><td class="n">5 of 10</td><td class="n">0.280</td><td class="n">0.141</td></tr>
+  <tr><td>M2 random forest</td><td class="n">0.177 ± 0.021</td><td class="n">0 of 10</td><td class="n">0.221</td><td class="n">0.136</td></tr>
+</table>
+<div class="two">
+  <div>
+    <p><b>Rate named, by engine</b> (disaggregated)</p>
+    <table>
+      <tr><th>Engine</th><th class="n">Answers</th><th class="n">Named</th><th class="n">Rate</th></tr>
+      <tr><td>ChatGPT</td><td class="n">256</td><td class="n">56</td><td class="n">21.9%</td></tr>
+      <tr><td>Claude</td><td class="n">103</td><td class="n">18</td><td class="n">17.5%</td></tr>
+      <tr><td>Google AI Mode</td><td class="n">168</td><td class="n">19</td><td class="n">11.3%</td></tr>
+      <tr><td>Gemini</td><td class="n">138</td><td class="n">15</td><td class="n">10.9%</td></tr>
+      <tr><td>Perplexity</td><td class="n">41</td><td class="n">2</td><td class="n">4.9%</td></tr>
+    </table>
+  </div>
+  <div>
+    <p><b>Selected odds ratios</b> (unpenalised logistic regression, 95% intervals clustered by question group)</p>
+    <table>
+      <tr><th>Level vs reference</th><th class="n">Odds ratio</th><th class="n">95% interval</th></tr>
+      <tr><td>Shortlist vs budget question</td><td class="n">9.81</td><td class="n">2.00 – 48.2</td></tr>
+      <tr><td>Gemini vs ChatGPT</td><td class="n">0.36</td><td class="n">0.15 – 0.84</td></tr>
+      <tr><td>Perplexity vs ChatGPT</td><td class="n">0.14</td><td class="n">0.04 – 0.57</td></tr>
+      <tr><td>Sunscreen vs foundation</td><td class="n">0.04</td><td class="n">0.01 – 0.28</td></tr>
+      <tr><td>Hinglish vs English</td><td class="n">1.20</td><td class="n">0.47 – 3.12</td></tr>
+    </table>
+  </div>
+</div>
+
+<h2>5. Evaluation data</h2>
+<p>There is no separate hold-out set; with 19 question groups, one would hold only 3 or 4 questions. Instead the same 706 answers are evaluated with <b>StratifiedGroupKFold grouped by question</b>: no question (English and Hinglish versions kept together) appears in both training and test folds. Hyperparameter tuning and F1 cut-offs use inner grouped splits of the training folds only. Folds are reshuffled across 10 repeats to show how stable the scores are.</p>
+
+<h2>6. Training data</h2>
+<p>Answers collected from five AI engines to a versioned set of shopper questions about beauty and skincare in India (data v1.0, frozen and fingerprinted). Of 775 collected answers, <b>706 were used</b> (69 flagged <code>use_in_model = no</code>); 110 name Sephora India (15.6%). The answers cover 19 question groups, with 510 in English and 196 in Hinglish. Most answers (617) were collected several questions per chat session. The target is whether Sephora India is named, found by alias rules (for example "Sephora", "sephora.in"), which agree 100% with the team sheet's own word search. Raw responses are stored as returned, and every row keeps its source <code>response_id</code>.</p>
+
+<h2>7. Ethical considerations</h2>
+<ul>
+  <li><b>No personal data.</b> Inputs are AI engine answers to the team's own questions; no consumer or user data is collected.</li>
+  <li><b>Competitor fairness.</b> Nykaa and Tira are measured with the same questions and rules. Results describe how engines answer, not the quality of any retailer.</li>
+  <li><b>Risk of misuse.</b> Findings could be used to produce misleading or spam content aimed at AI engines. Drafted content therefore passes a mandatory human review step and must be factually accurate.</li>
+  <li><b>Over-confidence.</b> A small pilot can produce large, unstable odds ratios. The card reports intervals and warnings so decisions are not made on single numbers.</li>
+  <li><b>Language coverage.</b> Only English and Hinglish are covered; shoppers asking in other Indian languages are not represented.</li>
+</ul>
+
+<h2>8. Caveats and recommendations</h2>
+<div class="two">
+  <div>
+    <p><b>Caveats</b></p>
+    <ul>
+      <li><b>Small sample:</b> 7.3 positive cases per model column (below the usual 10), so read single odds ratios with care.</li>
+      <li>M1's gain over the baseline is modest (0.250 vs 0.213) and varies across repeats (sd 0.051, 6 of 10 wins).</li>
+      <li>"Where to buy" rests on one question group (odds ratio 187); its effect cannot be cross-validated.</li>
+      <li>On the stricter <code>use_strict</code> subset (640 answers), no model beat the baseline; the baseline is kept there.</li>
+      <li>Alias rules score 100% on a synthetic gold set of 90 decisions, but have not yet been checked by hand on real answers.</li>
+      <li>API answers can differ from what consumer apps show, and question popularity is unknown.</li>
+    </ul>
+  </div>
+  <div>
+    <p><b>Recommendations</b></p>
+    <ul>
+      <li>Use the model to rank where to act (shortlist pages; Perplexity and Gemini), not to forecast exact mention rates.</li>
+      <li>Grow from 19 to many more question groups before relying on single factor effects.</li>
+      <li>Complete the human-label check of real answers and report precision and recall.</li>
+      <li>Record engine model version and plan for every answer.</li>
+      <li>Retrain and re-check the model card whenever the data version changes; MLflow keeps every run reproducible.</li>
+      <li>Judge fixes with re-tests against normal run-to-run variation, not single runs.</li>
+    </ul>
+  </div>
+</div>
+
+<footer>Source: <code>reports/models/20261124-184932_8d056e8b/result.json</code> and MLflow experiment <code>visibility_models</code>. Highlighted fields <span class="ph">[like this]</span> are placeholders for the team to fill in.
+Reference: M. Mitchell et al., "Model Cards for Model Reporting," in <i>Proc. FAT* '19</i>, 2019, pp. 220–229.</footer>
+
+</body>
+</html>
